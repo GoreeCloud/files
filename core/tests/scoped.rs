@@ -129,3 +129,68 @@ fn nonregular_source_rejected_without_opening_for_io() {
     }
     assert!(!t.0.join("copy").exists());
 }
+
+#[test]
+fn plan_is_read_only_and_reports_conflicts_without_following_links() {
+    let t = Fixture::new();
+    fs::write(t.0.join("source"), b"fixture").unwrap();
+    fs::write(t.0.join("existing"), b"prior").unwrap();
+    fs::create_dir(t.0.join("directory")).unwrap();
+    symlink("missing-target", t.0.join("dangling")).unwrap();
+    rustix::fs::mknodat(
+        rustix::fs::CWD,
+        t.0.join("fifo"),
+        rustix::fs::FileType::Fifo,
+        rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
+        0,
+    )
+    .unwrap();
+    let root = ScopedRoot::open(&t.0).unwrap();
+    let plan = root
+        .plan_copy_new(Path::new("source"), Path::new("free"), 100)
+        .unwrap();
+    assert_eq!(plan.source_bytes, 7);
+    assert!(!plan.destination_occupied);
+    for dest in ["source", "existing", "directory", "dangling", "fifo"] {
+        assert!(
+            root.plan_copy_new(Path::new("source"), Path::new(dest), 100)
+                .unwrap()
+                .destination_occupied
+        );
+    }
+    assert_eq!(fs::read_dir(&t.0).unwrap().count(), 5);
+    assert_eq!(fs::read(t.0.join("existing")).unwrap(), b"prior");
+    assert!(!t.0.join("free").exists());
+}
+
+#[test]
+fn plan_rejects_invalid_scope_and_does_not_reserve_name() {
+    let t = Fixture::new();
+    fs::write(t.0.join("source"), b"fixture").unwrap();
+    symlink("source", t.0.join("alias")).unwrap();
+    let root = ScopedRoot::open(&t.0).unwrap();
+    for source in ["../source", "alias", "missing"] {
+        assert!(root
+            .plan_copy_new(Path::new(source), Path::new("free"), 100)
+            .is_err());
+    }
+    for dest in ["../free", "free/", "free/.", "a/b", "."] {
+        assert!(root
+            .plan_copy_new(Path::new("source"), Path::new(dest), 100)
+            .is_err());
+    }
+    assert!(root
+        .plan_copy_new(Path::new("source"), Path::new("free"), 6)
+        .is_err());
+    assert!(
+        !root
+            .plan_copy_new(Path::new("source"), Path::new("free"), 7)
+            .unwrap()
+            .destination_occupied
+    );
+    fs::write(t.0.join("free"), b"concurrent").unwrap();
+    assert!(root
+        .copy_new(Path::new("source"), Path::new("free"), 100)
+        .is_err());
+    assert_eq!(fs::read(t.0.join("free")).unwrap(), b"concurrent");
+}

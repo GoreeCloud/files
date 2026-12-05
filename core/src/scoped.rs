@@ -4,7 +4,10 @@ use rustix::fs::{linkat, openat2, AtFlags, Mode, OFlags, ResolveFlags, CWD};
 use std::{
     fs::File,
     io::{self, Read},
-    os::{fd::AsRawFd, unix::fs::MetadataExt},
+    os::{
+        fd::AsRawFd,
+        unix::{ffi::OsStrExt, fs::MetadataExt},
+    },
     path::{Component, Path, PathBuf},
 };
 
@@ -24,6 +27,13 @@ pub enum CopyReceipt {
     PublishedDurabilityUnconfirmed { bytes: u64, error: String },
 }
 
+/// Advisory metadata-only observation, not a reservation.
+#[derive(Debug, PartialEq, Eq)]
+pub struct CopyPlan {
+    pub source_bytes: u64,
+    pub destination_occupied: bool,
+}
+
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
 }
@@ -33,6 +43,21 @@ fn relative(path: &Path) -> io::Result<()> {
     {
         return Err(invalid(
             "expected nonempty relative path without parent traversal",
+        ));
+    }
+    Ok(())
+}
+
+fn copy_args(source: &Path, destination: &Path, max_bytes: u64) -> io::Result<()> {
+    relative(source)?;
+    relative(destination)?;
+    if destination.as_os_str().as_bytes().contains(&b'/')
+        || destination.components().count() != 1
+        || max_bytes == 0
+        || max_bytes > MAX_COPY
+    {
+        return Err(invalid(
+            "destination must be one name; byte limit must be 1..=1 GiB",
         ));
     }
     Ok(())
@@ -72,22 +97,11 @@ impl ScopedRoot {
         Ok((m.dev(), m.ino()))
     }
 
-    /// Copy one regular file into a new single-component name in the root.
-    /// Uses an unnamed temporary inode and no-replace publication. Never removes source.
-    /// Requires Linux openat2, procfs, O_TMPFILE and link support; fails closed otherwise.
-    pub fn copy_new(
+    fn source_anchor(
         &self,
         source: &Path,
-        destination: &Path,
         max_bytes: u64,
-    ) -> io::Result<CopyReceipt> {
-        relative(source)?;
-        relative(destination)?;
-        if destination.components().count() != 1 || max_bytes == 0 || max_bytes > MAX_COPY {
-            return Err(invalid(
-                "destination must be one name; byte limit must be 1..=1 GiB",
-            ));
-        }
+    ) -> io::Result<(File, std::fs::Metadata)> {
         let anchor = File::from(openat2(
             &self.root,
             source,
@@ -102,6 +116,48 @@ impl ScopedRoot {
         if initial.len() > max_bytes {
             return Err(invalid("source exceeds byte limit"));
         }
+        Ok((anchor, initial))
+    }
+
+    /// Observe source metadata and destination occupancy without opening contents or writing.
+    /// No reservation or permission guarantee is made.
+    pub fn plan_copy_new(
+        &self,
+        source: &Path,
+        destination: &Path,
+        max_bytes: u64,
+    ) -> io::Result<CopyPlan> {
+        copy_args(source, destination, max_bytes)?;
+        let (_anchor, initial) = self.source_anchor(source, max_bytes)?;
+        // O_PATH + O_NOFOLLOW observes final symlinks themselves, including dangling links.
+        let destination_occupied = match openat2(
+            &self.root,
+            destination,
+            OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+            CHILD_RESOLVE,
+        ) {
+            Ok(_) => true,
+            Err(e) if e == rustix::io::Errno::NOENT => false,
+            Err(e) => return Err(e.into()),
+        };
+        Ok(CopyPlan {
+            source_bytes: initial.len(),
+            destination_occupied,
+        })
+    }
+
+    /// Copy one regular file into a new single-component name in the root.
+    /// Uses an unnamed temporary inode and no-replace publication. Never removes source.
+    /// Requires Linux openat2, procfs, O_TMPFILE and link support; fails closed otherwise.
+    pub fn copy_new(
+        &self,
+        source: &Path,
+        destination: &Path,
+        max_bytes: u64,
+    ) -> io::Result<CopyReceipt> {
+        copy_args(source, destination, max_bytes)?;
+        let (anchor, initial) = self.source_anchor(source, max_bytes)?;
         // Reopen the pinned inode, not the original potentially substituted path.
         let input = File::open(proc_fd(&anchor))?;
         let before = input.metadata()?;

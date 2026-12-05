@@ -157,3 +157,35 @@ fn journal_cli_is_explicit_and_reconciles_without_writing() {
     assert_eq!(fs::read_dir(&log).unwrap().count(), 2);
     fs::remove_dir_all(&p).unwrap();
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn copy_plan_has_distinct_conflict_exit_and_never_writes() {
+    let p = std::env::temp_dir().join(format!("gc-files-plan-cli-{}", std::process::id()));
+    fs::create_dir(&p).unwrap();
+    fs::write(p.join("source"), b"fixture").unwrap();
+    fs::write(p.join("existing"), b"old").unwrap();
+    let bin = env!("CARGO_BIN_EXE_gc-files");
+    let plan = |dest: &str| {
+        Command::new(bin)
+            .arg("copy-plan")
+            .arg(&p)
+            .args(["source", dest])
+            .output()
+            .unwrap()
+    };
+    let free = plan("new");
+    assert!(free.status.success());
+    assert!(String::from_utf8(free.stdout)
+        .unwrap()
+        .contains("source_bytes=7 destination_occupied=false advisory_only=true"));
+    let occupied = plan("existing");
+    assert_eq!(occupied.status.code(), Some(5));
+    assert!(String::from_utf8(occupied.stdout)
+        .unwrap()
+        .contains("destination_occupied=true"));
+    assert_eq!(plan("../escape").status.code(), Some(1));
+    assert_eq!(fs::read_dir(&p).unwrap().count(), 2);
+    assert_eq!(fs::read(p.join("existing")).unwrap(), b"old");
+    fs::remove_dir_all(&p).unwrap();
+}

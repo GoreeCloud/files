@@ -17,6 +17,8 @@ Listing, inspection and bounded recursive filename search do not modify source f
 
 Linux developer-only, unjournaled: `gc-files copy-new <root> <source-relative> <new-name> --apply` copies up to 64 MiB to a new name directly in the explicitly selected root, without replacing existing data. Requires Linux openat2, procfs and O_TMPFILE; see [limitations](docs/SCOPED-COPY.md). Fetch locked dependencies before offline builds. No remote access authorization.
 
+Read-only Linux copy conflict planning: `gc-files copy-plan <root> <source-relative> <new-name>` observes source size and destination occupancy (exit 5 for conflict). No reservation or permission guarantee; apply independently enforces no replacement. See [scoped copy](docs/SCOPED-COPY.md).
+
 Opt-in [private operation journal](docs/OPERATION-JOURNAL.md): `copy-journaled` commits a non-reusable operation intent before copy, records the outcome, and `journal-status` reconciles without replay. Interrupted operations remain uncertain.
 
 Planned: Qt Quick Linux application, mobile/native clients, scoped web gateway, professional file operations, previews, storage providers and ecosystem integration.
