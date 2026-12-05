@@ -17,7 +17,11 @@
 #include <memory>
 #include <algorithm>
 #include <QImage>
-#include <QStringDecoder>
+#include <QFile>
+#include <QUrl>
+#include <QUuid>
+#include <QElapsedTimer>
+#include <QTemporaryDir>
 
 class Browser final : public QObject {
     Q_OBJECT
@@ -29,6 +33,8 @@ class Browser final : public QObject {
     Q_PROPERTY(bool canBack READ canBack NOTIFY changed)
     Q_PROPERTY(bool canForward READ canForward NOTIFY changed)
     Q_PROPERTY(bool canUp READ canUp NOTIFY changed)
+    Q_PROPERTY(QString sessionState READ sessionState NOTIFY changed)
+    Q_PROPERTY(QString chosenFolder READ chosenFolder NOTIFY changed)
 public:
     explicit Browser(QObject *parent=nullptr):QObject(parent) {
         process.setProgram(QCoreApplication::applicationDirPath()+"/native_preview");
@@ -47,18 +53,61 @@ public:
         connect(&process,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),this,[this](int code,QProcess::ExitStatus exit){
             collect(); complete(!failed&&code==0&&exit==QProcess::NormalExit);
         });
+        local.setProgram(QCoreApplication::applicationDirPath()+"/native_session");
+        local.setProcessChannelMode(QProcess::SeparateChannels);
+        localDeadline.setSingleShot(true);localDeadline.setInterval(5000);
+        consentDeadline.setSingleShot(true);consentDeadline.setInterval(60000);
+        expiry.setSingleShot(true);expiry.setInterval(30*60*1000);
+        connect(&localDeadline,&QTimer::timeout,this,[this]{closeLocal("Local session timed out");});
+        connect(&consentDeadline,&QTimer::timeout,this,[this]{closeLocal("Folder approval expired");});
+        connect(&expiry,&QTimer::timeout,this,[this]{closeLocal("Folder access expired");});
+        connect(&local,&QProcess::started,this,[this]{
+            if(state!="preparing"){local.kill();return;}
+            localWrite("PREPARE "+label.toLatin1()+" "+folderBytes.toHex());
+        });
+        connect(&local,&QProcess::readyReadStandardOutput,this,[this]{receiveLocal();});
+        connect(&local,&QProcess::readyReadStandardError,this,[this]{local.readAllStandardError();});
+        connect(&local,&QProcess::errorOccurred,this,[this](QProcess::ProcessError){
+            if(state!="closed"&&state!="sample")closeLocal("Local session unavailable");
+        });
+        connect(&local,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),this,[this](int,QProcess::ExitStatus){
+            if(state!="closed"&&state!="sample")closeLocal("Local session ended");
+            emit changed();
+        });
     }
-    ~Browser() override { if(process.state()!=QProcess::NotRunning){process.kill();process.waitForFinished(1000);} }
+    ~Browser() override { if(local.state()!=QProcess::NotRunning){local.kill();local.waitForFinished(1000);} if(process.state()!=QProcess::NotRunning){process.kill();process.waitForFinished(1000);} }
     QVariantList entries() const{return rows;}
-    QString location()const{return current=="2e"?"Home":display(current);}
+    QString location()const{return current=="2e"?(state=="active"?"Selected folder":state=="sample"?"Home":"No folder selected"):display(current);}
     QString status()const{return message;}
     QVariantMap details()const{return info;}
     bool busy()const{return running;}
     bool canBack()const{return cursor>0;}
     bool canForward()const{return cursor+1<history.size();}
     bool canUp()const{return current!="2e";}
+    QString sessionState()const{return state;}
+    QString chosenFolder()const{return folderLabel;}
+    Q_INVOKABLE void prepareFolder(const QUrl &url){
+        if(running||local.state()!=QProcess::NotRunning||!url.isLocalFile()||!url.host().isEmpty())return;
+        const QString path=url.toLocalFile();const QByteArray raw=QFile::encodeName(path);
+        if(raw.isEmpty()||raw.size()>4096||raw.contains('\0')||QFile::decodeName(raw)!=path){message="Folder path cannot be represented safely";emit changed();return;}
+        closeLocal("Preparing folder");
+        state="preparing";running=true;folderBytes=raw;folderLabel=display(QString::fromLatin1(raw.toHex()));
+        label=QUuid::createUuid().toString(QUuid::Id128);localBuffer.clear();
+        message="Preparing folder without granting access";emit changed();
+        localDeadline.start();local.start();
+    }
+    Q_INVOKABLE void approveFolder(){
+        if(state!="prepared"||local.state()!=QProcess::Running)return;
+        consentDeadline.stop();state="approving";running=true;approvalClock.start();expiry.start();
+        message="Approving read-only folder session";emit changed();localWrite("APPROVE");
+    }
+    Q_INVOKABLE void revokeFolder(){if(state!="sample")closeLocal("Folder access closed");}
+    Q_INVOKABLE void sampleMode(){
+        if(state=="sample"||local.state()!=QProcess::NotRunning)return;
+        clearNavigation();state="sample";message="Sample storage";list();
+    }
     Q_INVOKABLE void home(){navigate("2e");}
-    Q_INVOKABLE void place(const QString &name){if(QStringList{"Documents","Pictures","Downloads","Projects","Empty"}.contains(name))navigate(QString::fromLatin1(name.toUtf8().toHex()));}
+    Q_INVOKABLE void place(const QString &name){if(state=="sample"&&QStringList{"Documents","Pictures","Downloads","Projects","Empty"}.contains(name))navigate(QString::fromLatin1(name.toUtf8().toHex()));}
     Q_INVOKABLE void back(){if(!running&&canBack()){current=history[--cursor];list();}}
     Q_INVOKABLE void forward(){if(!running&&canForward()){current=history[++cursor];list();}}
     Q_INVOKABLE void up(){if(running)return;QString p=current;for(int i=p.size()-2;i>=0;i-=2)if(p.mid(i,2)=="2f"){navigate(p.left(i));return;}navigate("2e");}
@@ -71,7 +120,43 @@ signals:
     void changed();
     void finished();
 private:
-    QProcess process; QTimer timer; QByteArray output,request;
+    QProcess process,local; QTimer timer,localDeadline,consentDeadline,expiry; QByteArray output,request,localBuffer,folderBytes;
+    QElapsedTimer approvalClock;
+    QString state="sample",folderLabel,label;
+    void clearNavigation(){rows.clear();info.clear();current="2e";history=QStringList{"2e"};cursor=0;output.clear();request.clear();}
+    void closeLocal(const QString &reason){
+        state="closed";running=false;localDeadline.stop();consentDeadline.stop();expiry.stop();
+        clearNavigation();localBuffer.clear();folderBytes.clear();folderLabel.clear();label.clear();
+        message=reason;
+        if(local.state()!=QProcess::NotRunning)local.kill();
+        emit changed();
+    }
+    void localWrite(const QByteArray &frame){
+        if(local.state()!=QProcess::Running||frame.contains('\n')||frame.size()>16392){closeLocal("Invalid local session frame");return;}
+        localDeadline.start();
+        const QByteArray bytes=frame+"\n";
+        if(local.write(bytes)!=bytes.size())closeLocal("Local session write failed");
+    }
+    void receiveLocal(){
+        const auto chunk=local.readAllStandardOutput();
+        if(state=="closed"||state=="sample")return;
+        if(localBuffer.size()+chunk.size()>1048577){closeLocal("Local response too large");return;}
+        localBuffer+=chunk;
+        const auto end=localBuffer.indexOf('\n');
+        if(end<0)return;
+        if(end!=localBuffer.size()-1||!running){closeLocal("Unexpected local response");return;}
+        const QByteArray body=localBuffer.left(end);localBuffer.clear();localDeadline.stop();
+        if(state=="preparing"&&body==R"({"session":"prepared"})"){
+            state="prepared";running=false;message="Review folder access before approval";consentDeadline.start();emit changed();return;
+        }
+        if(state=="approving"&&body==R"({"session":"approved"})"){
+            state="active";running=false;folderBytes.clear();list();return;
+        }
+        if(state!="active"||!approvalClock.isValid()||approvalClock.elapsed()>=30*60*1000){closeLocal("Folder session refused or expired");return;}
+        const auto parsed=QJsonDocument::fromJson(body);
+        if(!parsed.isObject()||parsed.object().contains("session")||parsed.object().value("code")=="denied"){closeLocal("Folder session denied or expired");return;}
+        output=body;complete(true);
+    }
     bool running=false,failed=false; QString operation,target,current="2e",message="Ready";
     QStringList history{"2e"}; qsizetype cursor=0; QVariantList rows; QVariantMap info;
     static bool validPath(const QString &s){
@@ -83,10 +168,16 @@ private:
     }
     static QString display(const QString &s){
         const auto raw=QByteArray::fromHex(s.toLatin1());
-        QStringDecoder decode(QStringDecoder::Utf8,QStringDecoder::Flag::Stateless);
-        QString decoded=decode(raw);
-        if(decode.hasError()){QString out;for(unsigned char b:raw){if(b>=32&&b<=126&&b!=92)out+=QChar(b);else out+=QString("\\x%1").arg(b,2,16,QChar('0'));}return out;}
-        QString out;for(auto c:decoded){auto cat=c.category();if(c=='\\')out+="\\\\";else if(cat==QChar::Other_Control||cat==QChar::Other_Format||cat==QChar::Separator_Line||cat==QChar::Separator_Paragraph)out+=QString("\\u{%1}").arg(static_cast<unsigned int>(c.unicode()),0,16);else out+=c;}return out;
+        const QString decoded=QString::fromUtf8(raw);
+        if(decoded.toUtf8()!=raw){QString out;for(unsigned char b:raw){if(b>=32&&b<=126&&b!=92)out+=QChar(b);else out+=QString("\\x%1").arg(b,2,16,QChar('0'));}return out;}
+        QString out;
+        for(const auto cp:decoded.toUcs4()){
+            const auto cat=QChar::category(cp);
+            if(cp==92)out+="\\\\";
+            else if(cat==QChar::Other_Control||cat==QChar::Other_Format||cat==QChar::Separator_Line||cat==QChar::Separator_Paragraph)out+=QString("\\u{%1}").arg(static_cast<unsigned int>(cp),0,16);
+            else {const char32_t scalar=static_cast<char32_t>(cp);out+=QString::fromUcs4(&scalar,1);}
+        }
+        return out;
     }
     static QVariantMap entry(const QJsonValue &value){
         if(!value.isObject())return {};
@@ -104,15 +195,16 @@ private:
     void navigate(const QString &next){if(running||!validPath(next))return;if(next!=current){history=history.mid(0,cursor+1);history.append(next);if(history.size()>128)history.removeFirst();cursor=history.size()-1;current=next;}list();}
     void list(){send("list",current);}
     void send(const QString &op,const QString &path,const QString &query={}){
-        if(running||!validPath(path))return;
+        if(running||!validPath(path)||(state!="sample"&&state!="active"))return;
+        if(state=="active"&&(!approvalClock.isValid()||approvalClock.elapsed()>=30*60*1000)){closeLocal("Folder access expired");return;}
         operation=op;target=path;info.clear();if(op!="inspect")rows.clear();
-        QJsonObject body{{"version",1},{"operation",op},{"provider","sample-local"},{"grant","sample-read"},{"path_hex",path}};
+        QJsonObject body{{"version",1},{"operation",op},{"provider",state=="active"?"p-"+label:"sample-local"},{"grant",state=="active"?"g-"+label:"sample-read"},{"path_hex",path}};
         if(op!="inspect"){body["include_hidden"]=false;body["entries"]=64;body["scanned"]=10000;body["depth"]=op=="list"?0:16;}
         if(op=="search")body["query"]=query;
         request=QJsonDocument(body).toJson(QJsonDocument::Compact);
         if(request.size()>16384){message="Invalid request";emit changed();return;}
-        output.clear();failed=false;running=true;message="Loading sample metadata…";emit changed();
-        timer.start();process.start();
+        output.clear();failed=false;running=true;message=state=="active"?"Loading local metadata…":"Loading sample metadata…";emit changed();
+        if(state=="active")localWrite("REQUEST "+request);else {timer.start();process.start();}
     }
     void collect(){auto chunk=process.readAllStandardOutput();if(output.size()+chunk.size()>1048576){failed=true;process.kill();return;}output+=chunk;}
     void complete(bool ok){
@@ -146,7 +238,7 @@ private:
                 });rows=staged;message=QString::number(rows.size())+" items"+(result.value("incomplete").toBool()?" · incomplete":"");accepted=true;}
             }
         }
-        if(!accepted){info.clear();if(operation!="inspect")rows.clear();message=(ok&&result.value("code")=="denied")?"Access denied":"Sample metadata unavailable";}
+        if(!accepted){info.clear();if(operation!="inspect")rows.clear();message=(ok&&result.value("code")=="denied")?"Access denied":(state=="active"?"Local metadata unavailable":"Sample metadata unavailable");}
         output.clear();emit changed();emit finished();
     }
 };
@@ -155,7 +247,8 @@ int main(int argc,char **argv){
     QGuiApplication app(argc,argv);
     QQuickStyle::setStyle("Basic");
     const auto args=app.arguments();bool smoke=args.size()==3&&args[1]=="--smoke";
-    if(args.size()!=1&&!smoke)return 2;
+    bool sessionSmoke=args.size()==3&&args[1]=="--session-smoke";
+    if(args.size()!=1&&!smoke&&!sessionSmoke)return 2;
     Browser browser; QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("browser",&browser);
     engine.load(QUrl("qrc:/Main.qml"));
@@ -188,7 +281,32 @@ int main(int argc,char **argv){
         });
         QTimer::singleShot(20000,&app,[&]{app.exit(1);});
     }
-    QTimer::singleShot(0,&browser,&Browser::refresh);
+    std::unique_ptr<QTemporaryDir> fixture;
+    if(sessionSmoke){
+        fixture=std::make_unique<QTemporaryDir>();
+        if(!fixture->isValid())return 1;
+        QFile file(fixture->filePath("local-fixture.txt"));if(!file.open(QIODevice::WriteOnly)||file.write("fixture")!=7)return 1;file.close();
+        auto phase=std::make_shared<int>(0);
+        QObject::connect(&browser,&Browser::changed,&app,[&,phase]{
+            if(*phase==0&&browser.sessionState()=="prepared"){
+                if(!browser.entries().isEmpty()){app.exit(1);return;}
+                *phase=1;QTimer::singleShot(0,&app,[&]{browser.approveFolder();});
+            }else if(*phase==1&&browser.sessionState()=="active"&&!browser.busy()){
+                if(browser.entries().size()!=1||browser.entries().first().toMap().value("name")!="local-fixture.txt"){app.exit(1);return;}
+                *phase=2;QTimer::singleShot(0,&app,[&]{browser.inspect(0);});
+            }else if(*phase==2&&!browser.busy()&&browser.details().value("size")=="7 B"){
+                *phase=3;
+                QTimer::singleShot(200,&app,[&]{
+                    auto image=window->grabWindow();if(image.isNull()||!image.save(args[2])){app.exit(1);return;}
+                    browser.revokeFolder();
+                    if(browser.sessionState()!="closed"||!browser.entries().isEmpty()||!browser.details().isEmpty()){app.exit(1);return;}
+                    qInfo()<<"PASS native prepared/approved discovery and revocation clears metadata";app.exit(0);
+                });
+            }
+        });
+        QTimer::singleShot(20000,&app,[&]{app.exit(1);});
+        QTimer::singleShot(0,&browser,[&]{browser.prepareFolder(QUrl::fromLocalFile(fixture->path()));});
+    }else QTimer::singleShot(0,&browser,&Browser::refresh);
     return app.exec();
 }
 #include "main.moc"

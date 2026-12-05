@@ -35,11 +35,11 @@ The dependency-free [discovery client SDK](docs/CLIENT-SDK.md) validates request
 
 The [synthetic web workspace](docs/WEB-WORKSPACE.md) supports local preview browsing and search using the shared SDK and pinned GC UI Stable assets. No live files or authentication.
 
-A [native Qt Quick 6.12.0 Linux development preview](docs/NATIVE-LINUX.md) uses the Rust discovery core against synthetic fixtures only.
+A [native Qt Quick 6.12.0 Linux development preview](docs/NATIVE-LINUX.md) uses the Rust discovery core against synthetic fixtures or an explicitly approved local folder.
 
-Native local management is intended to work independently of any account or server. Web is the optional browser client for explicitly authorized remote roots, not a second filesystem engine or cloud-storage service. Drive owns persistent cloud storage, sharing and revisions. The current native and web previews remain synthetic.
+Native local management is intended to work independently of any account or server. Web is the optional browser client for explicitly authorized remote roots, not a second filesystem engine or cloud-storage service. Drive owns persistent cloud storage, sharing and revisions. The web preview remains synthetic; the native preview additionally supports explicitly approved read-only folder sessions.
 
-The [local root session lifecycle](docs/LOCAL-ROOT-SESSION.md) is a tested core contract, not yet connected to the native picker.
+The [local root session lifecycle](docs/LOCAL-ROOT-SESSION.md) is connected to the native selected-folder approval flow in the development preview. Only owner-selected read-only metadata access is supported; no saved permission.
 
 Planned: production native clients, scoped web gateway, professional file operations, previews, storage providers and ecosystem integration.
 
