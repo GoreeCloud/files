@@ -29,6 +29,8 @@ The in-process bounded [gateway JSON discovery contract](docs/GATEWAY-CONTRACT.m
 
 The isolated [gateway reader boundary](docs/TRANSPORT-BOUNDARY.md) bounds body reads and requires trusted exact-session verification before and after authorized discovery. No live Identity adapter or listener.
 
+The dependency-free [discovery client SDK](docs/CLIENT-SDK.md) validates requests and responses, preserves byte-safe paths and supports independent synthetic Rust/JavaScript interoperability tests. No live transport or UI.
+
 Planned: Qt Quick Linux application, mobile/native clients, scoped web gateway, professional file operations, previews, storage providers and ecosystem integration.
 
 ## License

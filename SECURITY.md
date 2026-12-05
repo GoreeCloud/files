@@ -11,3 +11,5 @@ The in-process access registry is a policy foundation for trusted host administr
 The bounded JSON gateway contract is not a remote service. An authenticated caller and independent transport controls are required before exposure; see docs/GATEWAY-CONTRACT.md.
 
 The reader harness requires a trusted verifier and does not authenticate by itself. Never bind it to a live listener or trust user-controlled session labels. See docs/TRANSPORT-BOUNDARY.md.
+
+Client SDK response validation is defense in depth, not proof of authenticated origin or freshness. Render decoded names as untrusted text, retain exact path_hex for identity; see docs/CLIENT-SDK.md.
