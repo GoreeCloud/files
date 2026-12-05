@@ -8,3 +8,4 @@
 - Opt-in Linux copy journal with immutable intent/outcome records, duplicate operation refusal and read-only interruption reconciliation.
 - Read-only Linux copy-plan with explicit destination conflict reporting and shared argument validation; publication still refuses replacement.
 - Linux descriptor-scoped immediate browsing and metadata inspection with bounded reports and relative paths.
+- Bounded private read-only journal inventory with explicit unresolved and incomplete reports, without path disclosure or replay.

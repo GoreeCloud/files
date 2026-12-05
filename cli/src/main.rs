@@ -8,7 +8,7 @@ use std::{
     process::ExitCode,
 };
 
-const HELP: &str = "gc-files — local developer foundation\n\nUsage:\n  gc-files list <directory> [--hidden] [--limit N] [--scan-limit N]\n  gc-files inspect <path>\n  gc-files search <directory> <query> [--hidden] [--limit N] [--scan-limit N] [--depth N]\n  gc-files scoped-inspect <root> <relative-path> (Linux only)\n  gc-files scoped-list <root> <relative-directory> [--hidden] [--limit N] [--scan-limit N] (Linux only)\n  gc-files copy-plan <root> <source-relative> <new-name> (Linux only; read-only)\n  gc-files copy-new <root> <source-relative> <new-name> --apply (Linux only)\n  gc-files copy-journaled <journal> <id> <root> <source-relative> <new-name> --apply (Linux only)\n  gc-files journal-status <journal> <id> (Linux only)\n  gc-files --help | --version\n\nExit: 0 success, 1 IO error, 2 invalid arguments, 3 incomplete results, 4 publication/durability or receipt unconfirmed, 5 destination occupied.\nPaths printed in escaped debug form; not a machine-readable API.\n";
+const HELP: &str = "gc-files — local developer foundation\n\nUsage:\n  gc-files list <directory> [--hidden] [--limit N] [--scan-limit N]\n  gc-files inspect <path>\n  gc-files search <directory> <query> [--hidden] [--limit N] [--scan-limit N] [--depth N]\n  gc-files scoped-inspect <root> <relative-path> (Linux only)\n  gc-files scoped-list <root> <relative-directory> [--hidden] [--limit N] [--scan-limit N] (Linux only)\n  gc-files copy-plan <root> <source-relative> <new-name> (Linux only; read-only)\n  gc-files copy-new <root> <source-relative> <new-name> --apply (Linux only)\n  gc-files copy-journaled <journal> <id> <root> <source-relative> <new-name> --apply (Linux only)\n  gc-files journal-status <journal> <id> (Linux only)\n  gc-files journal-list <journal> [--limit N] [--scan-limit N] (Linux only; read-only)\n  gc-files --help | --version\n\nExit: 0 success, 1 IO error, 2 invalid arguments, 3 incomplete results, 4 publication/durability or receipt unconfirmed, 5 destination occupied.\nPaths printed in escaped debug form; not a machine-readable API.\n";
 
 fn line(w: &mut impl Write, e: &Entry) -> io::Result<()> {
     writeln!(
@@ -59,6 +59,63 @@ fn run(args: Vec<OsString>, w: &mut impl Write) -> Result<u8, (u8, String)> {
             write!(w, "{HELP}").map_err(io_error)?;
         }
         return Ok(0);
+    }
+    if cmd == "journal-list" {
+        let path = args
+            .get(1)
+            .ok_or_else(|| usage_error("journal directory required"))?;
+        let mut limit = 1000;
+        let mut scan_limit = 20_000;
+        let mut flags = args[2..].chunks_exact(2);
+        for pair in &mut flags {
+            let value = pair[1]
+                .to_str()
+                .and_then(|s| s.parse::<usize>().ok())
+                .ok_or_else(|| usage_error("numeric inventory limit required"))?;
+            match pair[0].to_str() {
+                Some("--limit") => limit = value,
+                Some("--scan-limit") => scan_limit = value,
+                _ => return Err(usage_error("unknown inventory option")),
+            }
+        }
+        if !flags.remainder().is_empty()
+            || !(1..=10_000).contains(&limit)
+            || !(1..=100_000).contains(&scan_limit)
+        {
+            return Err(usage_error(
+                "inventory limits out of range or missing value",
+            ));
+        }
+        #[cfg(target_os = "linux")]
+        {
+            use gc_files_core::journal::{InventoryState, Journal};
+            let journal = Journal::open(Path::new(path)).map_err(io_error)?;
+            let report = journal.inventory(limit, scan_limit).map_err(io_error)?;
+            for item in &report.operations {
+                match &item.state {
+                    InventoryState::Observed(status) => writeln!(w, "{}\t{status:?}", item.id),
+                    InventoryState::UnreadableOrInvalid => {
+                        writeln!(w, "{}\tUnreadableOrInvalid", item.id)
+                    }
+                }
+                .map_err(io_error)?;
+            }
+            writeln!(w, "# operations={} scanned={} unrecognized_entries={} scan_errors={} truncated={} incomplete={} needs_review={}",
+                report.operations.len(), report.scanned, report.unrecognized_entries, report.scan_errors,
+                report.truncated, report.incomplete(), report.needs_review()).map_err(io_error)?;
+            return Ok(if report.incomplete() {
+                3
+            } else if report.needs_review() {
+                4
+            } else {
+                0
+            });
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = path;
+            return Err(usage_error("journal-list is supported on Linux only"));
+        }
     }
     if matches!(cmd, "copy-journaled" | "journal-status") {
         if (cmd == "copy-journaled" && (args.len() != 7 || args[6] != "--apply"))

@@ -2,10 +2,11 @@
 //! Private, append-only copy intents and outcomes. Reconciliation never replays a write.
 use crate::scoped::{CopyReceipt, ScopedRoot};
 use rustix::{
-    fs::{linkat, openat2, AtFlags, Mode, OFlags, ResolveFlags, CWD},
+    fs::{linkat, openat2, AtFlags, Dir, Mode, OFlags, ResolveFlags, CWD},
     process::geteuid,
 };
 use std::{
+    collections::BTreeSet,
     fs::File,
     io::{self, Read, Write},
     os::{
@@ -30,6 +31,51 @@ pub enum JournalStatus {
     Published { bytes: u64 },
     PublishedDurabilityUnconfirmed { bytes: u64 },
     CopyErrorUnconfirmed,
+}
+
+/// An observed operation state, not a guarantee of current destination contents.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InventoryState {
+    Observed(JournalStatus),
+    UnreadableOrInvalid,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InventoryItem {
+    pub id: String,
+    pub state: InventoryState,
+}
+
+#[derive(Debug, Default)]
+pub struct InventoryReport {
+    pub operations: Vec<InventoryItem>,
+    pub scanned: usize,
+    pub unrecognized_entries: usize,
+    pub scan_errors: usize,
+    pub truncated: bool,
+}
+
+impl InventoryReport {
+    /// A report with unknown or unreadable records cannot establish a complete inventory.
+    pub fn incomplete(&self) -> bool {
+        self.truncated
+            || self.unrecognized_entries != 0
+            || self.scan_errors != 0
+            || self
+                .operations
+                .iter()
+                .any(|item| item.state == InventoryState::UnreadableOrInvalid)
+    }
+
+    pub fn needs_review(&self) -> bool {
+        self.incomplete()
+            || self.operations.iter().any(|item| {
+                !matches!(
+                    item.state,
+                    InventoryState::Observed(JournalStatus::Published { .. })
+                )
+            })
+    }
 }
 
 pub struct Journal {
@@ -257,6 +303,66 @@ impl Journal {
         Ok(status)
     }
 
+    /// Discover operation IDs without disclosing source/destination paths or replaying writes.
+    /// Non-record names are counted, never opened or returned. No atomic snapshot.
+    pub fn inventory(&self, limit: usize, scan_limit: usize) -> io::Result<InventoryReport> {
+        if !(1..=10_000).contains(&limit) || !(1..=100_000).contains(&scan_limit) {
+            return Err(invalid("inventory limits out of range"));
+        }
+        self.check_private()?;
+        let mut directory = Dir::read_from(&self.dir)?;
+        let mut report = InventoryReport::default();
+        let mut ids = BTreeSet::new();
+        for item in &mut directory {
+            let item = match item {
+                Ok(item) => item,
+                Err(_) => {
+                    report.scan_errors += 1;
+                    break;
+                }
+            };
+            let raw = item.file_name().to_bytes();
+            if raw == b"." || raw == b".." {
+                continue;
+            }
+            if report.scanned == scan_limit {
+                report.truncated = true;
+                break;
+            }
+            report.scanned += 1;
+            let id = std::str::from_utf8(raw)
+                .ok()
+                .and_then(|name| {
+                    name.strip_suffix(".intent")
+                        .or_else(|| name.strip_suffix(".outcome"))
+                })
+                .filter(|id| valid_id(id).is_ok());
+            let Some(id) = id else {
+                report.unrecognized_entries += 1;
+                continue;
+            };
+            if ids.contains(id) {
+                continue;
+            }
+            if ids.len() == limit {
+                report.truncated = true;
+                break;
+            }
+            ids.insert(id.to_owned());
+        }
+        for id in ids {
+            // Reuse the validated status reader for both records, not the enumerated file type.
+            // Missing after enumeration is itself ambiguous (e.g. concurrent removal).
+            let state = match self.status(&id) {
+                Ok(JournalStatus::Missing) | Err(_) => InventoryState::UnreadableOrInvalid,
+                Ok(status) => InventoryState::Observed(status),
+            };
+            report.operations.push(InventoryItem { id, state });
+        }
+        self.check_private()?;
+        Ok(report)
+    }
+
     /// Read-only reconciliation. Never infers success from the destination path.
     pub fn status(&self, id: &str) -> io::Result<JournalStatus> {
         valid_id(id)?;
@@ -446,6 +552,141 @@ mod tests {
         assert!(j.status("linked").is_err());
         assert!(!root.join("new").exists());
     }
+    #[test]
+    fn inventory_classifies_receipts_and_intents_without_mutation() {
+        let f = Fixture::new();
+        let (root, log) = roots(&f);
+        let j = Journal::open(&log).unwrap();
+        let r = ScopedRoot::open(&root).unwrap();
+        assert_eq!(
+            execute(&j, &r, "published").unwrap(),
+            JournalStatus::Published { bytes: 7 }
+        );
+        assert_eq!(
+            execute(&j, &r, "collision").unwrap(),
+            JournalStatus::CopyErrorUnconfirmed
+        );
+        for id in ["pending", "durability"] {
+            j.begin(id, &r, Path::new("source"), Path::new("other"), 100)
+                .unwrap();
+        }
+        j.finish(
+            "durability",
+            &JournalStatus::PublishedDurabilityUnconfirmed { bytes: 7 },
+        )
+        .unwrap();
+        let snapshot = || {
+            let mut files: Vec<_> = fs::read_dir(&log)
+                .unwrap()
+                .map(|e| {
+                    let p = e.unwrap().path();
+                    (p.file_name().unwrap().to_owned(), fs::read(&p).unwrap())
+                })
+                .collect();
+            files.sort();
+            files
+        };
+        let before = snapshot();
+        let report = j.inventory(10, 100).unwrap();
+        assert!(!report.incomplete() && report.needs_review());
+        assert_eq!(report.scanned, 7);
+        assert_eq!(
+            report.operations,
+            vec![
+                InventoryItem {
+                    id: "collision".into(),
+                    state: InventoryState::Observed(JournalStatus::CopyErrorUnconfirmed)
+                },
+                InventoryItem {
+                    id: "durability".into(),
+                    state: InventoryState::Observed(
+                        JournalStatus::PublishedDurabilityUnconfirmed { bytes: 7 }
+                    )
+                },
+                InventoryItem {
+                    id: "pending".into(),
+                    state: InventoryState::Observed(JournalStatus::InterruptedOrInProgress)
+                },
+                InventoryItem {
+                    id: "published".into(),
+                    state: InventoryState::Observed(JournalStatus::Published { bytes: 7 })
+                },
+            ]
+        );
+        assert_eq!(j.inventory(10, 100).unwrap().operations, report.operations);
+        assert_eq!(snapshot(), before);
+        assert!(!root.join("other").exists());
+    }
+
+    #[test]
+    fn inventory_reports_bad_records_and_unknown_names_without_opening_special_files() {
+        use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+        let f = Fixture::new();
+        let (root, log) = roots(&f);
+        let j = Journal::open(&log).unwrap();
+        j.record("broken.intent", "not a record").unwrap();
+        j.record(
+            "orphan.outcome",
+            "gc-files-outcome-v1\norphan\npublished\n7\n",
+        )
+        .unwrap();
+        symlink(root.join("source"), log.join("linked.intent")).unwrap();
+        fs::hard_link(root.join("source"), log.join("hard.intent")).unwrap();
+        rustix::fs::mknodat(
+            rustix::fs::CWD,
+            log.join("fifo.intent"),
+            rustix::fs::FileType::Fifo,
+            PRIVATE,
+            0,
+        )
+        .unwrap();
+        fs::write(log.join("private.note"), b"unrelated").unwrap();
+        fs::write(log.join(OsString::from_vec(vec![0xff])), b"unrelated").unwrap();
+        fs::write(log.join("bad.id.intent"), b"invalid name").unwrap();
+        let report = j.inventory(20, 100).unwrap();
+        assert!(report.incomplete() && report.needs_review());
+        assert_eq!(report.scanned, 8);
+        assert_eq!(report.unrecognized_entries, 3);
+        assert_eq!(report.operations.len(), 5);
+        assert!(report
+            .operations
+            .iter()
+            .all(|item| item.state == InventoryState::UnreadableOrInvalid));
+        assert_eq!(fs::read(root.join("source")).unwrap(), b"fixture");
+        assert_eq!(fs::read_dir(&log).unwrap().count(), 8);
+    }
+
+    #[test]
+    fn inventory_bounds_empty_complete_and_private_directory() {
+        let f = Fixture::new();
+        let (root, log) = roots(&f);
+        let j = Journal::open(&log).unwrap();
+        let r = ScopedRoot::open(&root).unwrap();
+        let empty = j.inventory(1, 1).unwrap();
+        assert!(!empty.incomplete() && !empty.needs_review());
+        assert!(empty.operations.is_empty());
+        fs::write(log.join("unknown"), b"fixture").unwrap();
+        let unknown = j.inventory(1, 1).unwrap();
+        assert!(unknown.incomplete() && unknown.needs_review());
+        assert!(unknown.operations.is_empty());
+        fs::remove_file(log.join("unknown")).unwrap();
+
+        execute(&j, &r, "one").unwrap();
+        let complete = j.inventory(1, 2).unwrap();
+        assert!(!complete.incomplete() && !complete.needs_review());
+        assert_eq!(complete.operations.len(), 1);
+        assert!(j.inventory(1, 1).unwrap().truncated);
+        j.begin("two", &r, Path::new("source"), Path::new("other"), 100)
+            .unwrap();
+        let partial = j.inventory(1, 100).unwrap();
+        assert!(partial.truncated && partial.incomplete());
+        assert_eq!(partial.operations.len(), 1);
+        assert!(j.inventory(0, 1).is_err());
+        assert!(j.inventory(1, 100_001).is_err());
+        fs::set_permissions(&log, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(j.inventory(10, 100).is_err());
+    }
+
     #[test]
     fn crash_worker() {
         let Ok(base) = std::env::var("GC_FILES_TEST_CRASH_FIXTURE") else {

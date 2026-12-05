@@ -21,7 +21,7 @@ Linux developer-only, unjournaled: `gc-files copy-new <root> <source-relative> <
 
 Read-only Linux copy conflict planning: `gc-files copy-plan <root> <source-relative> <new-name>` observes source size and destination occupancy (exit 5 for conflict). No reservation or permission guarantee; apply independently enforces no replacement. See [scoped copy](docs/SCOPED-COPY.md).
 
-Opt-in [private operation journal](docs/OPERATION-JOURNAL.md): `copy-journaled` commits a non-reusable operation intent before copy, records the outcome, and `journal-status` reconciles without replay. Interrupted operations remain uncertain.
+Opt-in [private operation journal](docs/OPERATION-JOURNAL.md): `copy-journaled` commits a non-reusable operation intent before copy, records the outcome, and `journal-status` reconciles without replay. Interrupted operations remain uncertain. The read-only Linux journal-list command discovers bounded operation IDs and validated receipt states, reports incomplete or unresolved inventory, and never replays or deletes records.
 
 Planned: Qt Quick Linux application, mobile/native clients, scoped web gateway, professional file operations, previews, storage providers and ecosystem integration.
 
