@@ -31,6 +31,8 @@ The isolated [gateway reader boundary](docs/TRANSPORT-BOUNDARY.md) bounds body r
 
 The dependency-free [discovery client SDK](docs/CLIENT-SDK.md) validates requests and responses, preserves byte-safe paths and supports independent synthetic Rust/JavaScript interoperability tests. No live transport or UI.
 
+The [synthetic web workspace](docs/WEB-WORKSPACE.md) supports local preview browsing and search using the shared SDK and pinned GC UI Stable assets. No live files or authentication.
+
 Planned: Qt Quick Linux application, mobile/native clients, scoped web gateway, professional file operations, previews, storage providers and ecosystem integration.
 
 ## License

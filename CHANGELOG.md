@@ -15,3 +15,4 @@
 - Versioned bounded JSON discovery request/response contract with strict schema, byte-safe paths and grant enforcement.
 - Bounded isolated gateway reader and mandatory exact-session revalidation before metadata disclosure.
 - Dependency-free discovery client SDK with bounded response validation, byte-safe display labels and real Rust gateway interoperability fixtures.
+- Synthetic responsive Files web workspace with directory browsing, search, sorting and metadata inspection, using pinned GC UI Stable assets.

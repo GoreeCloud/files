@@ -1,0 +1,19 @@
+{
+  "repository": "https://github.com/GoreeCloud/gc-ui",
+  "version": "1.0.0",
+  "commit": "31513cd3fd72c760b4540cd864fd0e0d87446d95",
+  "source_paths": {
+    "tokens.css": "src/tokens.css",
+    "components.css": "src/components.css",
+    "theme.js": "src/theme.js",
+    "gc-icons.svg": "assets/gc-icons.svg",
+    "LICENSE": "LICENSE"
+  },
+  "sha256": {
+    "tokens.css": "ce3a5dacbce5d6bd380f83e94b56fd191f5a2db45f7adb3289645c7e6e078bbc",
+    "components.css": "1602f8ef8921881634aff232689786f54d3d0acb16a86e50c9232c0db6d29868",
+    "theme.js": "6b11cf4938357f25932fe8eee754aeb1c969ba97a2e94bc8c32e6270aeffbcf1",
+    "gc-icons.svg": "0c256312383a804b2a1b83ccbb7adc62604eb6c26ee9daf9b51c8556a832c891",
+    "LICENSE": "cf6d03d1d5b1a0bf28ce369c3df4a9386ca5fe1449014a2f540a8d21181a10f6"
+  }
+}
