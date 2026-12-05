@@ -69,3 +69,38 @@ fn fixture_listing_search_and_partial_exit() {
     assert!(stat.status.success());
     assert!(String::from_utf8(stat.stdout).unwrap().contains("File\t7"));
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn copy_new_requires_apply_and_preserves_existing_file() {
+    let p = std::env::temp_dir().join(format!("gc-files-copy-cli-{}", std::process::id()));
+    fs::create_dir(&p).unwrap();
+    fs::write(p.join("source"), b"synthetic").unwrap();
+    let bin = env!("CARGO_BIN_EXE_gc-files");
+    let absent = Command::new(bin)
+        .arg("copy-new")
+        .arg(&p)
+        .args(["source", "copy"])
+        .output()
+        .unwrap();
+    assert_eq!(absent.status.code(), Some(2));
+    assert!(!p.join("copy").exists());
+    let applied = Command::new(bin)
+        .arg("copy-new")
+        .arg(&p)
+        .args(["source", "copy", "--apply"])
+        .output()
+        .unwrap();
+    assert!(applied.status.success());
+    assert_eq!(fs::read(p.join("copy")).unwrap(), b"synthetic");
+    let collision = Command::new(bin)
+        .arg("copy-new")
+        .arg(&p)
+        .args(["source", "copy", "--apply"])
+        .output()
+        .unwrap();
+    assert_eq!(collision.status.code(), Some(1));
+    assert_eq!(fs::read(p.join("source")).unwrap(), b"synthetic");
+    assert_eq!(fs::read(p.join("copy")).unwrap(), b"synthetic");
+    fs::remove_dir_all(&p).unwrap();
+}
