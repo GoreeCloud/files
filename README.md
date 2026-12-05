@@ -13,6 +13,8 @@ cargo run --locked --offline -p gc-files -- list ./core
 cargo run --locked --offline -p gc-files -- search ./core discovery
 ```
 
+Linux-only scoped browsing: gc-files scoped-list ROOT . and gc-files scoped-inspect ROOT RELATIVE use descriptor-relative metadata lookup, no symlink traversal, no mount crossing beneath the selected root, bounded immediate listing and relative output. See [scoped browsing](docs/SCOPED-BROWSE.md). This is not a remote authorization boundary.
+
 Listing, inspection and bounded recursive filename search do not modify source files. Hidden entries excluded by default, child symlinks not followed; filesystem changes may race path-based reads. This is not a security boundary for hostile or remotely accessible directories. No content indexing, general mutating operations, GUI, network gateway, integrations or packages yet. See [architecture](docs/ARCHITECTURE.md) and [security](SECURITY.md).
 
 Linux developer-only, unjournaled: `gc-files copy-new <root> <source-relative> <new-name> --apply` copies up to 64 MiB to a new name directly in the explicitly selected root, without replacing existing data. Requires Linux openat2, procfs and O_TMPFILE; see [limitations](docs/SCOPED-COPY.md). Fetch locked dependencies before offline builds. No remote access authorization.

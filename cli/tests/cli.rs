@@ -189,3 +189,42 @@ fn copy_plan_has_distinct_conflict_exit_and_never_writes() {
     assert_eq!(fs::read(p.join("existing")).unwrap(), b"old");
     fs::remove_dir_all(&p).unwrap();
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn scoped_browse_cli_is_relative_and_reports_partial_results() {
+    use std::os::unix::fs::symlink;
+    let p = std::env::temp_dir().join(format!("gc-files-browse-cli-{}", std::process::id()));
+    fs::create_dir(&p).unwrap();
+    fs::write(p.join("alpha"), b"fixture").unwrap();
+    fs::write(p.join("beta"), b"fixture").unwrap();
+    symlink("missing", p.join("link")).unwrap();
+    let bin = env!("CARGO_BIN_EXE_gc-files");
+    let cmd = |name: &str, args: &[&str]| {
+        Command::new(bin)
+            .arg(name)
+            .arg(&p)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let list = cmd("scoped-list", &["."]);
+    assert!(list.status.success());
+    let stdout = String::from_utf8(list.stdout).unwrap();
+    assert!(stdout.contains("alpha") && stdout.contains("Symlink"));
+    assert!(!stdout.contains(p.to_str().unwrap()));
+    assert_eq!(
+        cmd("scoped-list", &[".", "--limit", "1"]).status.code(),
+        Some(3)
+    );
+    assert_eq!(cmd("scoped-list", &["link"]).status.code(), Some(1));
+    assert_eq!(cmd("scoped-inspect", &["../escape"]).status.code(), Some(1));
+    assert_eq!(
+        cmd("scoped-list", &[".", "--depth", "1"]).status.code(),
+        Some(2)
+    );
+    let stat = cmd("scoped-inspect", &["alpha"]);
+    assert!(stat.status.success());
+    assert!(String::from_utf8(stat.stdout).unwrap().contains("File\t7"));
+    fs::remove_dir_all(&p).unwrap();
+}
