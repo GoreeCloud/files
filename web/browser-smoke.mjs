@@ -56,10 +56,36 @@ try{
     await page.screenshot({path:resolve(evidence,"desktop-inspector.png"),fullPage:true});
     await page.locator("#close-details").click();
   });
+  await check("visible multi-selection, sorting, keyboard and reset",async()=>{
+    const checks=page.locator("#entries input[type=checkbox]");
+    await page.getByRole("checkbox",{name:"Select Family budget.xlsx",exact:true}).check();
+    await page.getByRole("checkbox",{name:"Select Welcome.txt",exact:true}).check();
+    assert.ok((await page.locator("#selection-summary").innerText()).includes("2 selected"));
+    await page.locator("#sort").selectOption("size");
+    assert.equal(await page.locator("#entries input:checked").count(),2);
+    await page.getByRole("checkbox",{name:"Select Documents",exact:true}).focus();
+    await page.keyboard.press("Control+a");
+    assert.equal(await page.locator("#entries input:checked").count(),9);
+    assert.ok((await page.locator("#selection-summary").innerText()).includes("5 size not reported"));
+    await page.screenshot({path:resolve(evidence,"desktop-selection.png"),fullPage:true});
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator("#entries input:checked").count(),0);
+    await page.locator("#select-all").click();
+    assert.equal(await page.locator("#entries input:checked").count(),9);
+    await page.locator("#clear-selection").click();
+    assert.equal(await page.locator("#entries input:checked").count(),0);
+    await checks.first().check();
+    await page.locator("#places").getByRole("button",{name:"Documents",exact:true}).click();await ready();
+    assert.equal(await page.locator("#entries input:checked").count(),0);
+    await page.locator("#places").getByRole("button",{name:"Home",exact:true}).click();await ready();
+    await page.locator("#sort").selectOption("name");
+  });
   await check("partial, denied, unavailable and empty results",async()=>{
     await page.locator(".scenarios summary").click();
     for(const state of ["partial","denied","unavailable"]){
+      if(await page.locator("#select-all").isEnabled())await page.locator("#select-all").click();
       await page.locator("#scenario").selectOption(state);await ready();
+      assert.equal(await page.locator("#entries input:checked").count(),0);
       if(state==="partial"){assert.equal(await page.locator("#entries li").count(),2);assert.ok((await page.locator("#status").innerText()).includes("Incomplete"));}
       else{assert.equal(await page.locator("#entries li").count(),0);assert.equal(await page.locator("#empty").isVisible(),true);}
     }
@@ -77,6 +103,9 @@ try{
     assert.ok((await page.locator("#entries li").first().innerText()).includes("Family budget.xlsx"));
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await page.screenshot({path:resolve(evidence,"mobile-dark.png"),fullPage:true});
+    await page.locator("#entries input[type=checkbox]").first().check();
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await page.locator("#clear-selection").click();
     await page.setViewportSize({width:320,height:720});
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await page.locator("#places").getByRole("button",{name:"Empty",exact:true}).focus();

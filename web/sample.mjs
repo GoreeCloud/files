@@ -76,3 +76,18 @@ export function sampleResponse(request,scenario="normal") {
   return decodeResponse(enc.encode(JSON.stringify(result)),req);
 }
 export function fileLabel(path) { return displayPath(path).split("/").at(-1); }
+
+// Aggregate only the currently returned exact byte identifiers. Unknown sizes
+// (including folders) are not guessed; the total is not recursive.
+export function selectionSummary(entries,selected) {
+  let count=0,files=0,folders=0,unknown=0,total=0n;
+  for(const entry of entries) {
+    if(!selected.has(entry.path_hex))continue;
+    count++;
+    if(entry.kind==="file")files++;
+    if(entry.kind==="directory")folders++;
+    if(entry.bytes===null)unknown++;
+    else total+=BigInt(entry.bytes);
+  }
+  return Object.freeze({count,files,folders,unknown,bytes:total.toString()});
+}
