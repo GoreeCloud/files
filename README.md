@@ -4,7 +4,7 @@ Native, privacy-first file management for the GoreeCloud ecosystem. This reposit
 
 ## Developer foundation
 
-Rust workspace with a read-only local discovery library and CLI. No external crates. Build using Rust 1.85 or later:
+Rust workspace with a read-only local discovery library and CLI. The Linux-only scoped copy prototype uses pinned Rustix. Build using Rust 1.85 or later:
 
 ```sh
 cargo test --workspace --locked --offline
@@ -13,7 +13,9 @@ cargo run --locked --offline -p gc-files -- list ./core
 cargo run --locked --offline -p gc-files -- search ./core discovery
 ```
 
-Listing, inspection and bounded recursive filename search do not modify source files. Hidden entries excluded by default, child symlinks not followed; filesystem changes may race path-based reads. This is not a security boundary for hostile or remotely accessible directories. No content indexing, mutating operations, GUI, network gateway, integrations or packages yet. See [architecture](docs/ARCHITECTURE.md) and [security](SECURITY.md).
+Listing, inspection and bounded recursive filename search do not modify source files. Hidden entries excluded by default, child symlinks not followed; filesystem changes may race path-based reads. This is not a security boundary for hostile or remotely accessible directories. No content indexing, general mutating operations, GUI, network gateway, integrations or packages yet. See [architecture](docs/ARCHITECTURE.md) and [security](SECURITY.md).
+
+Linux developer-only: `gc-files copy-new <root> <source-relative> <new-name> --apply` copies up to 64 MiB to a new name directly in the explicitly selected root, without replacing existing data. Requires Linux openat2, procfs and O_TMPFILE; see [limitations](docs/SCOPED-COPY.md). Fetch locked dependencies before offline builds. No remote access authorization.
 
 Planned: Qt Quick Linux application, mobile/native clients, scoped web gateway, professional file operations, previews, storage providers and ecosystem integration.
 

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Local, read-only discovery. Not an authorization boundary for hostile writers.
 #![forbid(unsafe_code)]
+#[cfg(target_os = "linux")]
+pub mod scoped;
+
 use std::{
     ffi::OsStr,
     fs, io,

@@ -8,7 +8,7 @@ use std::{
     process::ExitCode,
 };
 
-const HELP: &str = "gc-files — local read-only developer foundation\n\nUsage:\n  gc-files list <directory> [--hidden] [--limit N] [--scan-limit N]\n  gc-files inspect <path>\n  gc-files search <directory> <query> [--hidden] [--limit N] [--scan-limit N] [--depth N]\n  gc-files --help | --version\n\nExit: 0 success, 1 IO error, 2 invalid arguments, 3 incomplete results.\nPaths printed in escaped debug form; not a machine-readable API.\n";
+const HELP: &str = "gc-files — local developer foundation\n\nUsage:\n  gc-files list <directory> [--hidden] [--limit N] [--scan-limit N]\n  gc-files inspect <path>\n  gc-files search <directory> <query> [--hidden] [--limit N] [--scan-limit N] [--depth N]\n  gc-files copy-new <root> <source-relative> <new-name> --apply (Linux only)\n  gc-files --help | --version\n\nExit: 0 success, 1 IO error, 2 invalid arguments, 3 incomplete results, 4 publication/durability or receipt unconfirmed.\nPaths printed in escaped debug form; not a machine-readable API.\n";
 
 fn line(w: &mut impl Write, e: &Entry) -> io::Result<()> {
     writeln!(
@@ -59,6 +59,34 @@ fn run(args: Vec<OsString>, w: &mut impl Write) -> Result<u8, (u8, String)> {
             write!(w, "{HELP}").map_err(io_error)?;
         }
         return Ok(0);
+    }
+    if cmd == "copy-new" {
+        if args.len() != 5 || args[4] != "--apply" {
+            return Err(usage_error(
+                "copy-new requires root, relative source, new root-level name and --apply",
+            ));
+        }
+        #[cfg(target_os = "linux")]
+        {
+            use gc_files_core::scoped::{CopyReceipt, ScopedRoot};
+            let root = ScopedRoot::open(Path::new(&args[1])).map_err(io_error)?;
+            let receipt = root
+                .copy_new(Path::new(&args[2]), Path::new(&args[3]), 64 * 1024 * 1024)
+                .map_err(io_error)?;
+            let (code, result) = match receipt {
+                CopyReceipt::Published { bytes } => (0, format!("published bytes={bytes}")),
+                CopyReceipt::PublishedDurabilityUnconfirmed { bytes, error } => (4, format!("published bytes={bytes}; durability unconfirmed: {error}; do not retry blindly")),
+            };
+            writeln!(w, "{result}").map_err(|_| {
+                (
+                    4,
+                    "copy was published; receipt output failed; do not retry blindly".into(),
+                )
+            })?;
+            return Ok(code);
+        }
+        #[cfg(not(target_os = "linux"))]
+        return Err(usage_error("copy-new is supported on Linux only"));
     }
     if !matches!(cmd, "inspect" | "list" | "search") {
         return Err(usage_error("unknown command"));
