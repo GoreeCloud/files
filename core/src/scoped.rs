@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Linux-only local copy primitive. No general remote authorization or hostile-writer guarantee.
-use rustix::fs::{linkat, openat2, AtFlags, Mode, OFlags, ResolveFlags, CWD};
+use crate::{Entry, Kind, Limits, Report};
+use rustix::fs::{linkat, openat2, AtFlags, Dir, Mode, OFlags, ResolveFlags, CWD};
 use std::{
+    ffi::OsStr,
     fs::File,
     io::{self, Read},
     os::{
@@ -46,6 +48,40 @@ fn relative(path: &Path) -> io::Result<()> {
         ));
     }
     Ok(())
+}
+
+// Canonical root-relative spelling; "." alone denotes the selected root.
+fn browse_path(path: &Path) -> io::Result<()> {
+    let raw = path.as_os_str().as_bytes();
+    if raw == b"." {
+        return Ok(());
+    }
+    if raw.len() > 4096
+        || raw.contains(&0)
+        || raw
+            .split(|b| *b == b'/')
+            .any(|p| p.is_empty() || p == b"." || p == b"..")
+    {
+        return Err(invalid("expected canonical root-relative path or ."));
+    }
+    Ok(())
+}
+
+fn metadata_entry(path: &Path, m: &std::fs::Metadata) -> Entry {
+    let kind = if m.file_type().is_symlink() {
+        Kind::Symlink
+    } else if m.is_dir() {
+        Kind::Directory
+    } else if m.is_file() {
+        Kind::File
+    } else {
+        Kind::Other
+    };
+    Entry {
+        path: path.to_path_buf(),
+        kind,
+        bytes: (kind == Kind::File).then_some(m.len()),
+    }
 }
 
 fn copy_args(source: &Path, destination: &Path, max_bytes: u64) -> io::Result<()> {
@@ -95,6 +131,109 @@ impl ScopedRoot {
     pub(crate) fn identity(&self) -> io::Result<(u64, u64)> {
         let m = self.root.metadata()?;
         Ok((m.dev(), m.ino()))
+    }
+
+    /// Observe metadata without following a final symlink or opening file contents.
+    /// Paths are relative to the explicitly selected root, never ambient paths.
+    pub fn inspect_relative(&self, path: &Path) -> io::Result<Entry> {
+        browse_path(path)?;
+        let fd = File::from(openat2(
+            &self.root,
+            path,
+            OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+            CHILD_RESOLVE,
+        )?);
+        Ok(metadata_entry(path, &fd.metadata()?))
+    }
+
+    /// List immediate children of a descriptor-opened directory. No recursive traversal.
+    /// Limits bound inspected entries and scan work, not elapsed time or kernel buffering.
+    pub fn list_relative(
+        &self,
+        path: &Path,
+        include_hidden: bool,
+        limits: Limits,
+    ) -> io::Result<Report> {
+        browse_path(path)?;
+        let limits = limits.validate()?;
+        let fd = File::from(openat2(
+            &self.root,
+            path,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+            CHILD_RESOLVE,
+        )?);
+        let mut dir = Dir::read_from(&fd)?;
+        let mut report = Report::default();
+        for item in &mut dir {
+            let item = match item {
+                Ok(item) => item,
+                Err(_) => {
+                    report.skipped_errors += 1;
+                    break;
+                }
+            };
+            let raw = item.file_name().to_bytes();
+            if raw == b"." || raw == b".." {
+                continue;
+            }
+            if report.scanned == limits.scanned {
+                report.truncated = true;
+                break;
+            }
+            report.scanned += 1;
+            let name = OsStr::from_bytes(raw);
+            if raw.is_empty() || raw.contains(&b'/') {
+                report.skipped_errors += 1;
+                continue;
+            }
+            if !include_hidden && crate::hidden(name) {
+                continue;
+            }
+            if report.entries.len() == limits.entries {
+                report.truncated = true;
+                break;
+            }
+            // Resolve each child against the pinned directory; do not trust dirent type.
+            let child = openat2(
+                &fd,
+                name,
+                OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::empty(),
+                CHILD_RESOLVE,
+            )
+            .map(File::from)
+            .map_err(io::Error::from)
+            .and_then(|f| f.metadata());
+            match child {
+                Ok(m) => {
+                    let child_path = if path == Path::new(".") {
+                        PathBuf::from(name)
+                    } else {
+                        path.join(name)
+                    };
+                    report.entries.push(metadata_entry(&child_path, &m));
+                }
+                Err(_) => report.skipped_errors += 1,
+            }
+        }
+        // Refuse to return entries for an observed replaced directory. This is not an
+        // atomic snapshot; rename-away-and-back and concurrent contents remain possible.
+        let initial = fd.metadata()?;
+        let current = File::from(openat2(
+            &self.root,
+            path,
+            OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+            CHILD_RESOLVE,
+        )?)
+        .metadata()?;
+        if (initial.dev(), initial.ino()) != (current.dev(), current.ino()) {
+            return Err(io::Error::other("directory changed during listing"));
+        }
+        report.entries.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(report)
     }
 
     fn source_anchor(

@@ -194,3 +194,143 @@ fn plan_rejects_invalid_scope_and_does_not_reserve_name() {
         .is_err());
     assert_eq!(fs::read(t.0.join("free")).unwrap(), b"concurrent");
 }
+
+#[test]
+fn scoped_browse_preserves_names_and_does_not_follow_symlinks() {
+    use gc_files_core::{Kind, Limits};
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+    let t = Fixture::new();
+    let outside = Fixture::new();
+    fs::write(outside.0.join("secret"), b"synthetic outside").unwrap();
+    fs::create_dir(t.0.join("nested")).unwrap();
+    fs::write(t.0.join("nested/report"), b"hello").unwrap();
+    fs::write(t.0.join(".hidden"), b"x").unwrap();
+    let raw = OsString::from_vec(b"raw-\xff".to_vec());
+    fs::write(t.0.join(&raw), b"raw").unwrap();
+    symlink(&outside.0, t.0.join("escape")).unwrap();
+    symlink("missing", t.0.join("dangling")).unwrap();
+    let root = ScopedRoot::open(&t.0).unwrap();
+    let report = root
+        .list_relative(Path::new("."), false, Limits::default())
+        .unwrap();
+    assert_eq!(report.entries.len(), 4);
+    assert_eq!(report.scanned, 5);
+    assert_eq!(report.skipped_errors, 0);
+    assert!(!report.truncated);
+    assert!(report
+        .entries
+        .iter()
+        .any(|e| e.path == Path::new(&raw) && e.bytes == Some(3)));
+    assert_eq!(
+        root.inspect_relative(Path::new("escape")).unwrap().kind,
+        Kind::Symlink
+    );
+    assert_eq!(
+        root.inspect_relative(Path::new("dangling")).unwrap().kind,
+        Kind::Symlink
+    );
+    assert!(root.inspect_relative(Path::new("escape/secret")).is_err());
+    assert!(root
+        .list_relative(Path::new("escape"), true, Limits::default())
+        .is_err());
+    let nested = root
+        .list_relative(Path::new("nested"), false, Limits::default())
+        .unwrap();
+    assert_eq!(nested.entries[0].path, Path::new("nested/report"));
+    assert_eq!(nested.entries[0].bytes, Some(5));
+    assert_eq!(
+        root.inspect_relative(Path::new(".")).unwrap().kind,
+        Kind::Directory
+    );
+}
+
+#[test]
+fn scoped_browse_limits_and_canonical_paths() {
+    use gc_files_core::Limits;
+    let t = Fixture::new();
+    for i in 0..5 {
+        fs::write(t.0.join(format!("file{i}")), b"x").unwrap();
+    }
+    let root = ScopedRoot::open(&t.0).unwrap();
+    for path in [
+        "", "..", "../other", "/etc", "./file0", "file0/", "file0/.", "a//b", "a/../b",
+    ] {
+        assert!(root.inspect_relative(Path::new(path)).is_err());
+        assert!(root
+            .list_relative(Path::new(path), true, Limits::default())
+            .is_err());
+    }
+    let out = root
+        .list_relative(
+            Path::new("."),
+            true,
+            Limits {
+                entries: 2,
+                ..Limits::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(out.entries.len(), 2);
+    assert!(out.truncated);
+    let out = root
+        .list_relative(
+            Path::new("."),
+            true,
+            Limits {
+                scanned: 2,
+                ..Limits::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(out.scanned, 2);
+    assert!(out.truncated);
+    assert!(root
+        .list_relative(
+            Path::new("."),
+            true,
+            Limits {
+                entries: 0,
+                ..Limits::default()
+            }
+        )
+        .is_err());
+    // Repeated listing must not reuse an exhausted directory cursor.
+    assert_eq!(
+        root.list_relative(Path::new("."), true, Limits::default())
+            .unwrap()
+            .entries
+            .len(),
+        5
+    );
+    assert_eq!(
+        root.list_relative(Path::new("."), true, Limits::default())
+            .unwrap()
+            .entries
+            .len(),
+        5
+    );
+}
+
+#[test]
+fn scoped_browse_remains_anchored_after_selected_root_rename() {
+    use gc_files_core::Limits;
+    let t = Fixture::new();
+    let old = t.0.join("root");
+    let moved = t.0.join("moved");
+    fs::create_dir(&old).unwrap();
+    fs::write(old.join("original"), b"original").unwrap();
+    let root = ScopedRoot::open(&old).unwrap();
+    fs::rename(&old, &moved).unwrap();
+    fs::create_dir(&old).unwrap();
+    fs::write(old.join("replacement"), b"replacement").unwrap();
+    let report = root
+        .list_relative(Path::new("."), true, Limits::default())
+        .unwrap();
+    assert_eq!(report.entries.len(), 1);
+    assert_eq!(report.entries[0].path, Path::new("original"));
+    assert_eq!(
+        root.inspect_relative(Path::new("original")).unwrap().bytes,
+        Some(8)
+    );
+    assert!(root.inspect_relative(Path::new("replacement")).is_err());
+}

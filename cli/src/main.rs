@@ -8,7 +8,7 @@ use std::{
     process::ExitCode,
 };
 
-const HELP: &str = "gc-files — local developer foundation\n\nUsage:\n  gc-files list <directory> [--hidden] [--limit N] [--scan-limit N]\n  gc-files inspect <path>\n  gc-files search <directory> <query> [--hidden] [--limit N] [--scan-limit N] [--depth N]\n  gc-files copy-plan <root> <source-relative> <new-name> (Linux only; read-only)\n  gc-files copy-new <root> <source-relative> <new-name> --apply (Linux only)\n  gc-files copy-journaled <journal> <id> <root> <source-relative> <new-name> --apply (Linux only)\n  gc-files journal-status <journal> <id> (Linux only)\n  gc-files --help | --version\n\nExit: 0 success, 1 IO error, 2 invalid arguments, 3 incomplete results, 4 publication/durability or receipt unconfirmed, 5 destination occupied.\nPaths printed in escaped debug form; not a machine-readable API.\n";
+const HELP: &str = "gc-files — local developer foundation\n\nUsage:\n  gc-files list <directory> [--hidden] [--limit N] [--scan-limit N]\n  gc-files inspect <path>\n  gc-files search <directory> <query> [--hidden] [--limit N] [--scan-limit N] [--depth N]\n  gc-files scoped-inspect <root> <relative-path> (Linux only)\n  gc-files scoped-list <root> <relative-directory> [--hidden] [--limit N] [--scan-limit N] (Linux only)\n  gc-files copy-plan <root> <source-relative> <new-name> (Linux only; read-only)\n  gc-files copy-new <root> <source-relative> <new-name> --apply (Linux only)\n  gc-files copy-journaled <journal> <id> <root> <source-relative> <new-name> --apply (Linux only)\n  gc-files journal-status <journal> <id> (Linux only)\n  gc-files --help | --version\n\nExit: 0 success, 1 IO error, 2 invalid arguments, 3 incomplete results, 4 publication/durability or receipt unconfirmed, 5 destination occupied.\nPaths printed in escaped debug form; not a machine-readable API.\n";
 
 fn line(w: &mut impl Write, e: &Entry) -> io::Result<()> {
     writeln!(
@@ -164,7 +164,26 @@ fn run(args: Vec<OsString>, w: &mut impl Write) -> Result<u8, (u8, String)> {
         #[cfg(not(target_os = "linux"))]
         return Err(usage_error("copy-new is supported on Linux only"));
     }
-    if !matches!(cmd, "inspect" | "list" | "search") {
+    if cmd == "scoped-inspect" {
+        if args.len() != 3 {
+            return Err(usage_error(
+                "scoped-inspect requires root and relative path",
+            ));
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let root =
+                gc_files_core::scoped::ScopedRoot::open(Path::new(&args[1])).map_err(io_error)?;
+            let entry = root
+                .inspect_relative(Path::new(&args[2]))
+                .map_err(io_error)?;
+            line(w, &entry).map_err(io_error)?;
+            return Ok(0);
+        }
+        #[cfg(not(target_os = "linux"))]
+        return Err(usage_error("scoped-inspect is supported on Linux only"));
+    }
+    if !matches!(cmd, "inspect" | "list" | "search" | "scoped-list") {
         return Err(usage_error("unknown command"));
     }
     let path = args.get(1).ok_or_else(|| usage_error("path required"))?;
@@ -175,7 +194,19 @@ fn run(args: Vec<OsString>, w: &mut impl Write) -> Result<u8, (u8, String)> {
         line(w, &inspect(Path::new(path)).map_err(io_error)?).map_err(io_error)?;
         return Ok(0);
     }
-    let start = if cmd == "search" { 3 } else { 2 };
+    let scoped_path = if cmd == "scoped-list" {
+        Some(
+            args.get(2)
+                .ok_or_else(|| usage_error("relative directory required"))?,
+        )
+    } else {
+        None
+    };
+    let start = if cmd == "search" || scoped_path.is_some() {
+        3
+    } else {
+        2
+    };
     let query = if cmd == "search" {
         Some(
             args.get(2)
@@ -221,6 +252,22 @@ fn run(args: Vec<OsString>, w: &mut impl Write) -> Result<u8, (u8, String)> {
         || query.is_some_and(|q| q.is_empty() || q.len() > 1024)
     {
         return Err(usage_error("limits or query out of range"));
+    }
+    if let Some(relative) = scoped_path {
+        #[cfg(target_os = "linux")]
+        {
+            let root =
+                gc_files_core::scoped::ScopedRoot::open(Path::new(path)).map_err(io_error)?;
+            let r = root
+                .list_relative(Path::new(relative), hidden, limits)
+                .map_err(io_error)?;
+            return print_report(w, r).map_err(io_error);
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = relative;
+            return Err(usage_error("scoped-list is supported on Linux only"));
+        }
     }
     let r = match query {
         Some(q) => search(Path::new(path), q, hidden, limits),
