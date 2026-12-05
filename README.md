@@ -33,6 +33,8 @@ The dependency-free [discovery client SDK](docs/CLIENT-SDK.md) validates request
 
 The [synthetic web workspace](docs/WEB-WORKSPACE.md) supports local preview browsing and search using the shared SDK and pinned GC UI Stable assets. No live files or authentication.
 
+A [native Qt Quick 6.12.0 Linux development preview](docs/NATIVE-LINUX.md) uses the Rust discovery core against synthetic fixtures only.
+
 Planned: Qt Quick Linux application, mobile/native clients, scoped web gateway, professional file operations, previews, storage providers and ecosystem integration.
 
 ## License

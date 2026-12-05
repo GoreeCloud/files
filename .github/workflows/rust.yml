@@ -33,3 +33,9 @@ jobs:
           GC_FILES_CONTRACT_FIXTURE="$fixture" node --test sdk/discovery.test.mjs
       - name: Web fixture contract
         run: node --test web/sample.test.mjs
+      - name: Native synthetic helper qualification
+        run: |
+          cargo +1.85.0 build -p gc-files-core --example native_preview --locked --offline
+          python3 native/test-helper.py target/debug/examples/native_preview
+          python3 native/generate-assets.py
+          git diff --exit-code -- native/GcTokens.qml native/icons
