@@ -22,3 +22,4 @@
 - Trusted native local-root preparation/approval/close lifecycle; synchronize canonical tagline in both previews.
 - Native selected-folder consent and persistent read-only discovery session with explicit closure.
 - Adopt the founder-approved Folio Fold icon from the exact canonical brand-assets revision in Linux and web previews.
+- Native visible-only multi-selection, independent inspection, exact size summary, sorting and list/grid views.

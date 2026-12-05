@@ -13,8 +13,13 @@ ApplicationWindow {
     minimumHeight: 440
     title: "GoreeCloud Files — Native development preview"
     property bool dark: false
+    property bool gridMode: false
     GcTokens { id: tokens; dark: win.dark }
     color: tokens.canvas
+    Connections {
+        target: browser
+        function onChanged() { if(browser.sessionState==="closed")query.clear() }
+    }
     FolderDialog {
         id: chooser
         title: "Choose a folder for read-only access"
@@ -22,11 +27,24 @@ ApplicationWindow {
     }
     component Action: Button {
         id: control
+        property bool activeChoice: false
         implicitHeight: tokens.control
         padding: tokens.space3
         font.pixelSize: tokens.support
         contentItem: Text { text: control.text; color: control.enabled ? tokens.text : tokens.soft; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; font: control.font }
-        background: Rectangle { radius: tokens.radiusSm; color: control.down ? tokens.container : control.hovered ? tokens.tonal : tokens.surface; border.color: control.activeFocus ? tokens.brand : tokens.outlineSoft; border.width: control.activeFocus ? 2 : 1 }
+        background: Rectangle { radius: tokens.radiusSm; color: control.down || control.activeChoice ? tokens.container : control.hovered ? tokens.tonal : tokens.surface; border.color: control.activeFocus ? tokens.brand : tokens.outlineSoft; border.width: control.activeFocus ? 2 : 1 }
+    }
+    component Pick: CheckBox {
+        id: pick
+        implicitWidth: tokens.control; implicitHeight: tokens.control
+        indicator: Rectangle {
+            x: (pick.width-width)/2; y: (pick.height-height)/2
+            width: 20; height: 20; radius: 5
+            color: pick.checked ? tokens.brand : tokens.surface
+            border.color: pick.activeFocus ? tokens.brand : tokens.outlineSoft
+            border.width: pick.activeFocus ? 2 : 1
+            Text { anchors.centerIn: parent; text: "✓"; visible: pick.checked; font.bold: true; font.pixelSize: 15; color: win.dark ? tokens.canvas : tokens.surface }
+        }
     }
     component LabelText: Label { color: tokens.text; font.pixelSize: tokens.support; textFormat: Text.PlainText }
     ColumnLayout {
@@ -116,9 +134,39 @@ ApplicationWindow {
                         }
                         Action { text: "Search"; enabled: !browser.busy; onClicked: browser.search(query.text) }
                     }
-                    LabelText { text: browser.status; color: tokens.soft; Layout.fillWidth: true; Accessible.name: text }
+                    LabelText { visible: browser.sessionState!=="sample"&&browser.sessionState!=="active"; text: browser.status; color: tokens.soft; Layout.fillWidth: true; wrapMode: Text.WrapAnywhere }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        visible: browser.sessionState==="sample"||browser.sessionState==="active"
+                        LabelText { text: browser.status; color: tokens.soft; Layout.fillWidth: true; elide: Text.ElideRight }
+                        Action { objectName: "listChoice"; text: "List"; onClicked: win.gridMode=false; activeChoice: !win.gridMode; Accessible.name: win.gridMode?"List view":"List view (active)" }
+                        Action { objectName: "gridChoice"; text: "Grid"; onClicked: win.gridMode=true; activeChoice: win.gridMode; Accessible.name: win.gridMode?"Grid view (active)":"Grid view" }
+                        ComboBox {
+                            id: sortControl
+                            Layout.preferredWidth: 104; implicitHeight: tokens.control
+                            model: ["Name","Size","Type"]
+                            currentIndex: ["name","size","type"].indexOf(browser.sortMode)
+                            enabled: !browser.busy
+                            Accessible.name: "Sort displayed files"
+                            onActivated: browser.sort(["name","size","type"][index])
+                            contentItem: Text { text: sortControl.displayText; color: tokens.text; font.pixelSize: tokens.support; leftPadding: tokens.space2; rightPadding: 22; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight }
+                            indicator: Text { x: sortControl.width-width-tokens.space2; anchors.verticalCenter: parent.verticalCenter; text: "⌄"; color: tokens.text; font.pixelSize: 18 }
+                            background: Rectangle { radius: tokens.radiusSm; color: sortControl.down?tokens.container:tokens.surface; border.color: sortControl.activeFocus?tokens.brand:tokens.outlineSoft; border.width: sortControl.activeFocus?2:1 }
+
+                        }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        visible: browser.sessionState==="sample"||browser.sessionState==="active"
+                        Action { text: "Select shown"; enabled: !browser.busy&&browser.entries.length>browser.selectedIds.length; onClicked: browser.selectShown() }
+                        Action { text: "Clear"; enabled: browser.selectedIds.length>0; onClicked: browser.clearSelection(); Accessible.name: "Clear selection" }
+                        Item { Layout.fillWidth: true }
+                    }
+                    LabelText { visible: browser.selectedIds.length>0; text: browser.selectionSummary; color: tokens.brand; font.bold: true; Layout.fillWidth: true; wrapMode: Text.WrapAnywhere }
                     ListView {
                         id: fileList
+                        objectName: "nativeList"
+                        visible: !win.gridMode
                         Layout.fillWidth: true; Layout.fillHeight: true
                         clip: true; spacing: 0
                         model: browser.entries
@@ -129,22 +177,63 @@ ApplicationWindow {
                             required property int index
                             width: fileList.width; height: tokens.control+tokens.space1
                             radius: tokens.radiusSm
-                            color: browser.details.id===modelData.id?tokens.tonal:tokens.surface
+                            color: browser.selectedIds.indexOf(modelData.id)>=0 ? tokens.container : tokens.surface
                             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: tokens.outlineSoft }
+                            Rectangle { anchors.left: parent.left; anchors.top: parent.top; anchors.bottom: parent.bottom; width: 3; radius: 2; color: tokens.brand; visible: browser.details.id===row.modelData.id }
                             RowLayout {
                                 anchors.fill: parent; anchors.margins: tokens.space1
+                                Pick { checked: browser.selectedIds.indexOf(row.modelData.id)>=0; enabled: !browser.busy; Accessible.name: "Select "+row.modelData.path; onClicked: browser.select(row.modelData.id,checked) }
                                 Action {
                                     Layout.fillWidth: true; enabled: !browser.busy
-                                    Accessible.name: modelData.name
+                                    Accessible.name: row.modelData.path
                                     onClicked: {query.text="";browser.open(row.index)}
                                     contentItem: RowLayout {
-                                        Image { source: "icons/"+(row.modelData.kind==="directory"?"folder":"file")+(win.dark?"-dark.svg":"-light.svg"); Layout.preferredWidth: 24; Layout.preferredHeight: 24 }
+                                        Image { source: "icons/"+(row.modelData.kind==="directory"?"folder":"file")+(win.dark?"-dark.svg":"-light.svg"); sourceSize.width: 24; sourceSize.height: 24; Layout.preferredWidth: 24; Layout.preferredHeight: 24 }
                                         LabelText { text: row.modelData.name; Layout.fillWidth: true; elide: Text.ElideRight }
                                         LabelText { text: row.modelData.size; color: tokens.soft; visible: win.width>850 }
                                     }
                                     background: Rectangle { radius: tokens.radiusSm; color: parent.hovered?tokens.tonal:"transparent"; border.color: parent.activeFocus?tokens.brand:"transparent"; border.width: 2 }
                                 }
-                                Action { text: "Info"; Accessible.name: "Details for "+row.modelData.path; enabled: !browser.busy; onClicked: browser.inspect(row.index); background: Rectangle { radius: tokens.radiusSm; color: parent.hovered?tokens.tonal:tokens.surface; border.color: parent.activeFocus?tokens.brand:"transparent"; border.width: 2 } }
+                                Action { text: "Info"; Accessible.name: "Details for "+row.modelData.path; enabled: !browser.busy; onClicked: browser.inspect(row.index); background: Rectangle { radius: tokens.radiusSm; color: parent.hovered?tokens.tonal:"transparent"; border.color: parent.activeFocus||browser.details.id===row.modelData.id?tokens.brand:"transparent"; border.width: 2 } }
+                            }
+                        }
+                    }
+                    GridView {
+                        id: fileGrid
+                        objectName: "nativeGrid"
+                        visible: win.gridMode
+                        Layout.fillWidth: true; Layout.fillHeight: true
+                        clip: true; model: browser.entries
+                        cellWidth: width/Math.max(1,Math.floor(width/150))
+                        cellHeight: 152
+                        ScrollBar.vertical: ScrollBar {}
+                        delegate: Rectangle {
+                            id: tile
+                            required property var modelData
+                            required property int index
+                            width: Math.max(0,fileGrid.cellWidth-tokens.space1); height: fileGrid.cellHeight-tokens.space1
+                            color: browser.selectedIds.indexOf(modelData.id)>=0?tokens.container:tokens.surface
+                            radius: tokens.radiusSm
+                            Rectangle { anchors.left: parent.left; anchors.top: parent.top; anchors.bottom: parent.bottom; width: 3; radius: 2; color: tokens.brand; visible: browser.details.id===tile.modelData.id }
+                            ColumnLayout {
+                                anchors.fill: parent; anchors.margins: tokens.space1; spacing: 0
+                                RowLayout {
+                                    Pick { checked: browser.selectedIds.indexOf(tile.modelData.id)>=0; enabled: !browser.busy; Accessible.name: "Select "+tile.modelData.path; onClicked: browser.select(tile.modelData.id,checked) }
+                                    Item { Layout.fillWidth: true }
+                                    Action { text: "Info"; enabled: !browser.busy; Accessible.name: "Details for "+tile.modelData.path; onClicked: browser.inspect(tile.index); background: Rectangle { radius: tokens.radiusSm; color: parent.hovered?tokens.tonal:"transparent"; border.color: parent.activeFocus||browser.details.id===tile.modelData.id?tokens.brand:"transparent"; border.width: 2 } }
+                                }
+                                Action {
+                                    Layout.fillWidth: true; Layout.fillHeight: true; enabled: !browser.busy
+                                    Accessible.name: tile.modelData.path
+                                    onClicked: {query.text="";browser.open(tile.index)}
+                                    contentItem: ColumnLayout {
+                                        spacing: tokens.space1
+                                        Image { source: "icons/"+(tile.modelData.kind==="directory"?"folder":"file")+(win.dark?"-dark.svg":"-light.svg"); Layout.alignment: Qt.AlignHCenter; sourceSize.width: 44; sourceSize.height: 44; Layout.preferredWidth: 44; Layout.preferredHeight: 44 }
+                                        LabelText { text: tile.modelData.name; Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight }
+                                    }
+                                    background: Rectangle { radius: tokens.radiusSm; color: parent.hovered?tokens.tonal:"transparent"; border.color: parent.activeFocus?tokens.brand:"transparent"; border.width: 2 }
+                                }
+                                LabelText { text: tile.modelData.size; color: tokens.soft; Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight }
                             }
                         }
                     }

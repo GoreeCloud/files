@@ -36,6 +36,9 @@ class Browser final : public QObject {
     Q_PROPERTY(bool canUp READ canUp NOTIFY changed)
     Q_PROPERTY(QString sessionState READ sessionState NOTIFY changed)
     Q_PROPERTY(QString chosenFolder READ chosenFolder NOTIFY changed)
+    Q_PROPERTY(QStringList selectedIds READ selectedIds NOTIFY selectionChanged)
+    Q_PROPERTY(QString selectionSummary READ selectionSummary NOTIFY selectionChanged)
+    Q_PROPERTY(QString sortMode READ sortMode NOTIFY changed)
 public:
     explicit Browser(QObject *parent=nullptr):QObject(parent) {
         process.setProgram(QCoreApplication::applicationDirPath()+"/native_preview");
@@ -87,6 +90,36 @@ public:
     bool canUp()const{return current!="2e";}
     QString sessionState()const{return state;}
     QString chosenFolder()const{return folderLabel;}
+    QStringList selectedIds()const{return checked.values();}
+    static bool selectionArithmeticCheck(){return addDecimal("18446744073709551615","18446744073709551615")=="36893488147419103230"&&addDecimal("0","0")=="0";}
+    QString sortMode()const{return ordering;}
+    QString selectionSummary()const{
+        QString total="0";int unknown=0,count=0;
+        for(const auto &row:rows){
+            const auto e=row.toMap();
+            if(!checked.contains(e.value("id").toString()))continue;
+            ++count;
+            if(e.value("kind")!="file"){++unknown;continue;}
+            total=addDecimal(total,e.value("size").toString().chopped(2));
+        }
+        if(!count)return {};
+        return QString::number(count)+" selected · "+total+" B known"+(unknown?" · "+QString::number(unknown)+" unknown sizes":"");
+    }
+    Q_INVOKABLE void select(const QString &id,bool enabled){
+        if(running||!browsing()||!std::any_of(rows.cbegin(),rows.cend(),[&](const QVariant &v){return v.toMap().value("id")==id;}))return;
+        if(enabled)checked.insert(id);else checked.remove(id);
+        emit selectionChanged();
+    }
+    Q_INVOKABLE void selectShown(){
+        if(running||!browsing())return;
+        for(const auto &row:rows)checked.insert(row.toMap().value("id").toString());
+        emit selectionChanged();
+    }
+    Q_INVOKABLE void clearSelection(){if(!checked.isEmpty()){checked.clear();emit selectionChanged();}}
+    Q_INVOKABLE void sort(const QString &mode){
+        if(running||!browsing()||!QStringList{"name","size","type"}.contains(mode)||mode==ordering)return;
+        ordering=mode;sortRows();emit changed();
+    }
     Q_INVOKABLE void prepareFolder(const QUrl &url){
         if(running||local.state()!=QProcess::NotRunning||!url.isLocalFile()||!url.host().isEmpty())return;
         const QString path=url.toLocalFile();const QByteArray raw=QFile::encodeName(path);
@@ -120,11 +153,43 @@ public:
 signals:
     void changed();
     void finished();
+    void selectionChanged();
 private:
     QProcess process,local; QTimer timer,localDeadline,consentDeadline,expiry; QByteArray output,request,localBuffer,folderBytes;
     QElapsedTimer approvalClock;
-    QString state="sample",folderLabel,label;
-    void clearNavigation(){rows.clear();info.clear();current="2e";history=QStringList{"2e"};cursor=0;output.clear();request.clear();}
+    QString state="sample",folderLabel,label,ordering="name";
+    QSet<QString> checked;
+    bool browsing()const{return state=="sample"||state=="active";}
+    // At most 64 uint64 values. Decimal addition preserves totals beyond uint64.
+    static QString addDecimal(const QString &a,const QString &b){
+        QString result;int carry=0;qsizetype i=a.size(),j=b.size();
+        while(i||j||carry){
+            int sum=carry;
+            if(i)sum+=a.at(--i).digitValue();
+            if(j)sum+=b.at(--j).digitValue();
+            result.prepend(QChar('0'+sum%10));carry=sum/10;
+        }
+        return result;
+    }
+    void sortRows(){
+        std::sort(rows.begin(),rows.end(),[this](const QVariant &a,const QVariant &b){
+            const auto x=a.toMap(),y=b.toMap();
+            const auto xk=x.value("kind").toString(),yk=y.value("kind").toString();
+            if((xk=="directory")!=(yk=="directory"))return xk=="directory";
+            if(ordering=="type"&&xk!=yk)return xk<yk;
+            if(ordering=="size"){
+                if((xk=="file")!=(yk=="file"))return xk=="file";
+                if(xk=="file"&&yk=="file"){
+                    const auto xb=x.value("size").toString().chopped(2).toULongLong();
+                    const auto yb=y.value("size").toString().chopped(2).toULongLong();
+                    if(xb!=yb)return xb>yb;
+                }
+            }
+            const int cmp=QString::compare(x.value("name").toString(),y.value("name").toString(),Qt::CaseInsensitive);
+            return cmp==0?x.value("id").toString()<y.value("id").toString():cmp<0;
+        });
+    }
+    void clearNavigation(){rows.clear();clearSelection();info.clear();current="2e";history=QStringList{"2e"};cursor=0;output.clear();request.clear();}
     void closeLocal(const QString &reason){
         state="closed";running=false;localDeadline.stop();consentDeadline.stop();expiry.stop();
         clearNavigation();localBuffer.clear();folderBytes.clear();folderLabel.clear();label.clear();
@@ -198,7 +263,7 @@ private:
     void send(const QString &op,const QString &path,const QString &query={}){
         if(running||!validPath(path)||(state!="sample"&&state!="active"))return;
         if(state=="active"&&(!approvalClock.isValid()||approvalClock.elapsed()>=30*60*1000)){closeLocal("Folder access expired");return;}
-        operation=op;target=path;info.clear();if(op!="inspect")rows.clear();
+        operation=op;target=path;info.clear();if(op!="inspect"){rows.clear();clearSelection();}
         QJsonObject body{{"version",1},{"operation",op},{"provider",state=="active"?"p-"+label:"sample-local"},{"grant",state=="active"?"g-"+label:"sample-read"},{"path_hex",path}};
         if(op!="inspect"){body["include_hidden"]=false;body["entries"]=64;body["scanned"]=10000;body["depth"]=op=="list"?0:16;}
         if(op=="search")body["query"]=query;
@@ -230,13 +295,7 @@ private:
                     if(!valid)break;
                     seen.insert(id);staged.append(e);
                 }
-                if(valid){std::sort(staged.begin(),staged.end(),[](const QVariant &a,const QVariant &b){
-                    const auto x=a.toMap(),y=b.toMap();
-                    const bool xd=x.value("kind")=="directory",yd=y.value("kind")=="directory";
-                    if(xd!=yd)return xd;
-                    const int cmp=QString::compare(x.value("name").toString(),y.value("name").toString(),Qt::CaseInsensitive);
-                    return cmp==0?x.value("id").toString()<y.value("id").toString():cmp<0;
-                });rows=staged;message=QString::number(rows.size())+" items"+(result.value("incomplete").toBool()?" · incomplete":"");accepted=true;}
+                if(valid){rows=staged;sortRows();message=QString::number(rows.size())+" items"+(result.value("incomplete").toBool()?" · incomplete":"");accepted=true;}
             }
         }
         if(!accepted){info.clear();if(operation!="inspect")rows.clear();message=(ok&&result.value("code")=="denied")?"Access denied":(state=="active"?"Local metadata unavailable":"Sample metadata unavailable");}
@@ -251,7 +310,7 @@ int main(int argc,char **argv){
     const QIcon approvedIcon(":/identity/app-icon.svg");
     if(approvedIcon.isNull()||approvedIcon.pixmap(32,32).isNull())return 1;
     app.setWindowIcon(approvedIcon);
-    const auto args=app.arguments();bool smoke=args.size()==3&&args[1]=="--smoke";
+    const auto args=app.arguments();bool gridSmoke=args.size()==3&&args[1]=="--grid-smoke";bool smoke=args.size()==3&&(args[1]=="--smoke"||gridSmoke);
     bool sessionSmoke=args.size()==3&&args[1]=="--session-smoke";
     if(args.size()!=1&&!smoke&&!sessionSmoke)return 2;
     Browser browser; QQmlApplicationEngine engine;
@@ -261,25 +320,47 @@ int main(int argc,char **argv){
     auto window=qobject_cast<QQuickWindow*>(engine.rootObjects().first());if(!window)return 1;
     window->setIcon(approvedIcon);
     if(smoke){
+        if(!Browser::selectionArithmeticCheck())return 1;
+        auto gridChoice=window->findChild<QObject*>("gridChoice");
+        auto listChoice=window->findChild<QObject*>("listChoice");
+        auto gridView=window->findChild<QObject*>("nativeGrid");
+        auto listView=window->findChild<QObject*>("nativeList");
+        if(!gridChoice||!listChoice||!gridView||!listView)return 1;
         auto phase=std::make_shared<int>(0);
-        QObject::connect(&browser,&Browser::finished,&app,[&,phase]{
+        QObject::connect(&browser,&Browser::finished,&app,[&,phase,gridChoice,listChoice,gridView,listView]{
             const auto rows=browser.entries();
             auto find=[&](const QString &name){for(int i=0;i<rows.size();i++)if(rows[i].toMap().value("name")==name)return i;return -1;};
             bool ok=false;switch((*phase)++){
             case 0:ok=rows.size()==10&&find("raw-\\xff")>=0&&find(".hidden-example")<0&&find("Sample link")>=0;
+                if(ok){
+                    const auto rawId=rows[find("raw-\\xff")].toMap().value("id").toString();
+                    browser.select(rawId,true);
+                    browser.select("not-a-visible-id",true);
+                    ok=browser.selectedIds()==QStringList{rawId}&&browser.selectionSummary()=="1 selected · 3 B known";
+                    browser.sort("size");ok=ok&&browser.selectedIds()==QStringList{rawId};
+                    browser.selectShown();ok=ok&&browser.selectedIds().size()==10&&browser.selectionSummary()=="10 selected · 51128 B known · 6 unknown sizes";
+                    browser.clearSelection();browser.sort("name");
+                    browser.select(rawId,true);
+                    ok=ok&&browser.selectedIds().size()==1;
+                    qInfo()<<"PASS native visible selection and sorting";
+                }
                 if(ok)QTimer::singleShot(0,&app,[&,i=find("Documents")]{browser.open(i);});
                 break;
-            case 1:ok=browser.location()=="Documents"&&find("Reference")>=0;
+            case 1:ok=browser.location()=="Documents"&&find("Reference")>=0&&browser.selectedIds().isEmpty();
                 if(ok)QTimer::singleShot(0,&app,[&]{browser.search("PDF");});
                 break;
-            case 2:ok=rows.size()==2&&find("Guide.pdf")>=0;
+            case 2:ok=rows.size()==2&&find("Guide.pdf")>=0&&browser.selectedIds().isEmpty();
+                if(ok)browser.selectShown();
                 if(ok)QTimer::singleShot(0,&app,[&,i=find("Guide.pdf")]{browser.inspect(i);});
                 break;
-            case 3:ok=browser.details().value("size")=="943182 B";
+            case 3:ok=browser.details().value("size")=="943182 B"&&browser.selectedIds().size()==2;
+                ok=ok&&QMetaObject::invokeMethod(gridChoice,"click")&&window->property("gridMode").toBool()&&gridView->property("visible").toBool()&&!listView->property("visible").toBool()&&browser.selectedIds().size()==2&&browser.details().value("size")=="943182 B";
+                ok=ok&&QMetaObject::invokeMethod(listChoice,"click")&&!window->property("gridMode").toBool()&&listView->property("visible").toBool();
+                browser.clearSelection();ok=ok&&browser.details().value("size")=="943182 B";
                 if(ok)QTimer::singleShot(0,&app,[&]{browser.home();});
                 break;
-            case 4:ok=rows.size()==10&&browser.canBack();
-                if(ok)QTimer::singleShot(200,&app,[&]{auto image=window->grabWindow();if(image.isNull()||!image.save(args[2]))app.exit(1);else {qInfo()<<"PASS native Qt Quick render, browse, search, inspect, byte paths, hidden exclusion";app.exit(0);}});
+            case 4:ok=rows.size()==10&&browser.canBack()&&browser.selectedIds().isEmpty();
+                if(ok)QTimer::singleShot(200,&app,[&]{if(gridSmoke){window->setProperty("gridMode",true);browser.selectShown();} QTimer::singleShot(200,&app,[&]{auto image=window->grabWindow();if(image.isNull()||!image.save(args[2]))app.exit(1);else {qInfo()<<"PASS native Qt Quick render, browse, search, inspect, byte paths, hidden exclusion";app.exit(0);}});});
                 break;
             default:break;
             }
@@ -299,13 +380,14 @@ int main(int argc,char **argv){
                 *phase=1;QTimer::singleShot(0,&app,[&]{browser.approveFolder();});
             }else if(*phase==1&&browser.sessionState()=="active"&&!browser.busy()){
                 if(browser.entries().size()!=1||browser.entries().first().toMap().value("name")!="local-fixture.txt"){app.exit(1);return;}
+                browser.selectShown();if(browser.selectedIds().size()!=1||browser.selectionSummary()!="1 selected · 7 B known"){app.exit(1);return;}
                 *phase=2;QTimer::singleShot(0,&app,[&]{browser.inspect(0);});
             }else if(*phase==2&&!browser.busy()&&browser.details().value("size")=="7 B"){
                 *phase=3;
                 QTimer::singleShot(200,&app,[&]{
                     auto image=window->grabWindow();if(image.isNull()||!image.save(args[2])){app.exit(1);return;}
                     browser.revokeFolder();
-                    if(browser.sessionState()!="closed"||!browser.entries().isEmpty()||!browser.details().isEmpty()){app.exit(1);return;}
+                    if(browser.sessionState()!="closed"||!browser.entries().isEmpty()||!browser.details().isEmpty()||!browser.selectedIds().isEmpty()){app.exit(1);return;}
                     qInfo()<<"PASS native prepared/approved discovery and revocation clears metadata";app.exit(0);
                 });
             }
