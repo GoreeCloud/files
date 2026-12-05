@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { applyTheme } from "./vendor/gc-ui/theme.js";
 import { displayPath, ProtocolError } from "../sdk/discovery.mjs";
-import { places, root, parentPath, breadcrumbPaths, fileLabel, requestFor, sampleResponse } from "./sample.mjs";
+import { places, root, parentPath, breadcrumbPaths, fileLabel, requestFor, sampleResponse, selectionSummary } from "./sample.mjs";
 
 const $=id=>document.getElementById(id);
 const icons=new Set(["home","folder","file","shield","lock","arrowLeft","arrowRight","chevronRight","search","close","info"]);
@@ -19,6 +19,7 @@ function button(text,fn,cls="gc-button gc-button--quiet") { const b=element("but
 for(const el of document.querySelectorAll("[data-icon]")) el.append(icon(el.dataset.icon));
 
 let path=root,query="",history=[root],cursor=0,selected=null,visible=[],epoch=0,detailEpoch=0,lastDetailTrigger=null;
+const checked=new Set();
 const kindLabel={file:"File",directory:"Folder",symlink:"Link",other:"Other"};
 const theme=$("appearance");
 theme.addEventListener("change",()=>applyTheme(document.documentElement,{mode:theme.value,accent:"ember"}));
@@ -44,6 +45,7 @@ function updateNav(){
     else {const b=button("",()=>navigate(part));b.append(labelText(label));nodes.push(b);}
   }
   $("breadcrumbs").replaceChildren(...nodes);
+  $("breadcrumbs").hidden=path===root&&!query;
   $("clear").hidden=!query;
 }
 function navigate(next,push=true){
@@ -61,9 +63,18 @@ $("search-form").addEventListener("submit",e=>{e.preventDefault();query=$("query
 $("clear").addEventListener("click",()=>{query="";$("query").value="";load();$("query").focus();});
 $("scenario").addEventListener("change",()=>load());
 $("sort").addEventListener("change",()=>{closeDetails();renderRows();});
+$("select-all").addEventListener("click",()=>{for(const f of visible)checked.add(f.path_hex);updateSelection();});
+$("clear-selection").addEventListener("click",()=>{checked.clear();updateSelection();$("select-all").focus();});
 $("retry").addEventListener("click",()=>load());
 $("close-details").addEventListener("click",()=>closeDetails(true));
-document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("inspector").hidden){e.preventDefault();closeDetails(true);}});
+document.addEventListener("keydown",e=>{
+  if(e.key==="Escape"&&!$("inspector").hidden){e.preventDefault();closeDetails(true);}
+  else if(e.key==="Escape"&&checked.size&&$("main").contains(document.activeElement)
+    && !document.activeElement.matches("input[type=search],select")){e.preventDefault();checked.clear();updateSelection();}
+  else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="a"&&$("entries").contains(document.activeElement)){
+    e.preventDefault();for(const f of visible)checked.add(f.path_hex);updateSelection();
+  }
+});
 function sizeLabel(bytes){
   if(bytes===null)return "—";
   const n=BigInt(bytes);
@@ -71,6 +82,19 @@ function sizeLabel(bytes){
     if(n>=div){const tenth=(n*10n+div/2n)/div;return (tenth/10n)+"."+(tenth%10n)+" "+unit;}
   }
   return bytes+" B";
+}
+function updateSelection(){
+  const summary=selectionSummary(visible,checked);
+  for(const row of $("entries").children){
+    const active=checked.has(row.dataset.path);
+    row.classList.toggle("checked",active);
+    row.querySelector("input[type=checkbox]").checked=active;
+  }
+  $("select-all").disabled=visible.length===0||summary.count===visible.length;
+  $("clear-selection").hidden=summary.count===0;
+  $("selection-summary").hidden=summary.count===0;
+  $("selection-summary").textContent=summary.count+" selected · "+sizeLabel(summary.bytes)+" known file size"+
+    (summary.unknown?" · "+summary.unknown+" size not reported":"");
 }
 function renderRows(){
   const order=$("sort").value;
@@ -83,6 +107,13 @@ function renderRows(){
     return byName(a,b);
   }).map(f=>{
     const row=element("li","file-row"+(selected===f.path_hex?" selected":""));
+    row.dataset.path=f.path_hex;
+    const select=element("label","select-target");
+    const checkbox=element("input");checkbox.type="checkbox";
+    checkbox.setAttribute("aria-label","Select "+f.display_path);
+    checkbox.checked=checked.has(f.path_hex);
+    checkbox.addEventListener("change",()=>{if(checkbox.checked)checked.add(f.path_hex);else checked.delete(f.path_hex);updateSelection();});
+    select.append(checkbox);
     const name=element("button","file-name");name.type="button";
     name.append(icon(f.kind==="directory"?"folder":"file"));
     const texts=element("span","name-text");texts.append(labelText(fileLabel(f.path_hex)));
@@ -90,11 +121,12 @@ function renderRows(){
     name.append(texts);name.addEventListener("click",()=>f.kind==="directory"?navigate(f.path_hex):showDetails(f.path_hex,name,row));
     const info=button("",()=>showDetails(f.path_hex,info,row),"gc-button gc-button--quiet gc-button--icon");
     info.setAttribute("aria-label","Details for "+fileLabel(f.path_hex));info.append(icon("info"));
-    row.append(name,element("span","type",kindLabel[f.kind]),element("span","size",sizeLabel(f.bytes)),info);
+    row.append(select,name,element("span","type",kindLabel[f.kind]),element("span","size",sizeLabel(f.bytes)),info);
     return row;
   });
   $("entries").replaceChildren(...rows);
   $("columns").hidden=rows.length===0;
+  updateSelection();
 }
 function showEmpty(title,description,retry=false){
   $("empty-title").textContent=title;$("empty-description").textContent=description;$("empty").hidden=false;$("retry").hidden=!retry;
@@ -108,7 +140,7 @@ function finishError(code){
   $("listing").setAttribute("aria-busy","false");
 }
 async function load(){
-  const ticket=++epoch;closeDetails();updateNav();
+  const ticket=++epoch;closeDetails();checked.clear();updateNav();
   visible=[];renderRows();$("empty").hidden=true;$("status").textContent="Loading sample metadata…";
   $("summary").textContent="Loading…";$("listing").setAttribute("aria-busy","true");
   const target=path,search=query,state=scenario();

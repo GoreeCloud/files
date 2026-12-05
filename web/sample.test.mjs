@@ -64,3 +64,12 @@ test("preview server is loopback-only, static allowlisted and denies foreign hos
     const denied=await fetch(preview.url,{method:"POST"});assert.equal(denied.status,403);await denied.text();
   } finally {await preview.close();}
 });
+
+test("selection aggregates exact visible identifiers and unknown sizes without recursion",async()=>{
+  const {selectionSummary}=await import("./sample.mjs");
+  const entries=sampleResponse(requestFor("list",root)).entries;
+  const selected=new Set([p("Family budget.xlsx"),p("Welcome.txt"),p("Documents"),p("Documents/Reading list.pdf")]);
+  assert.deepEqual(selectionSummary(entries,selected),{count:3,files:2,folders:1,unknown:1,bytes:"50360"});
+  assert.deepEqual(selectionSummary(entries,new Set()),{count:0,files:0,folders:0,unknown:0,bytes:"0"});
+  assert.equal(selectionSummary([{path_hex:"61",kind:"file",bytes:"18446744073709551615"},{path_hex:"62",kind:"file",bytes:"1"}],new Set(["61","62"])).bytes,"18446744073709551616");
+});
