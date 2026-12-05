@@ -72,11 +72,15 @@ ApplicationWindow {
         enabled: win.browseReady && (fileList.activeFocus || fileGrid.activeFocus) && browser.canUp
         onActivated: { query.clear(); browser.up() }
     }
+    Shortcut { sequence: "Ctrl+T"; enabled: win.browseReady && browser.tabCount<8; onActivated: browser.newTab() }
+    Shortcut { sequence: "Ctrl+W"; enabled: win.browseReady && browser.tabCount>1; onActivated: browser.closeTab() }
+    Shortcut { sequence: "Ctrl+Tab"; enabled: win.browseReady && browser.tabCount>1; onActivated: browser.switchTab((browser.activeTab+1)%browser.tabCount) }
     GcTokens { id: tokens; dark: win.dark }
     color: tokens.canvas
     Connections {
         target: browser
         function onChanged() { if(browser.sessionState==="closed")query.clear() }
+        function onTabChanged() { query.clear() }
     }
     FolderDialog {
         id: chooser
@@ -157,6 +161,44 @@ ApplicationWindow {
                 }
                 ColumnLayout {
                     Layout.fillWidth: true; Layout.fillHeight: true; spacing: tokens.space2
+                    RowLayout {
+                        Layout.fillWidth: true
+                        visible: browser.sessionState==="sample"||browser.sessionState==="active"
+                        spacing: tokens.space1
+                        Flickable {
+                            id: tabStrip
+                            Layout.fillWidth: true; Layout.preferredHeight: tokens.control
+                            clip: true; contentWidth: tabRow.width; contentHeight: height
+                            flickableDirection: Flickable.HorizontalFlick
+                            function reveal(index) {
+                                const item=tabRepeater.itemAt(index)
+                                if(!item)return
+                                contentX=Math.max(0,Math.min(Math.max(0,contentWidth-width),item.x+item.width>contentX+width?item.x+item.width-width:item.x<contentX?item.x:contentX))
+                            }
+                            Row {
+                                id: tabRow
+                                spacing: tokens.space1
+                                Repeater {
+                                    id: tabRepeater
+                                    model: browser.tabTitles
+                                    delegate: Action {
+                                        required property int index
+                                        required property string modelData
+                                        width: Math.min(148,Math.max(84,implicitWidth))
+                                        text: (index+1)+" · "+modelData
+                                        activeChoice: index===browser.activeTab
+                                        enabled: win.browseReady
+                                        Accessible.name: "Tab "+(index+1)+": "+modelData+(activeChoice?", active":"")
+                                        contentItem: Text { text: parent.text; textFormat: Text.PlainText; color: tokens.text; font: parent.font; elide: Text.ElideMiddle; verticalAlignment: Text.AlignVCenter; horizontalAlignment: Text.AlignHCenter }
+                                        onClicked: browser.switchTab(index)
+                                    }
+                                }
+                            }
+                            Connections { target: browser; function onChanged(){ Qt.callLater(tabStrip.reveal,browser.activeTab) } }
+                        }
+                        Action { text: "+"; Accessible.name: "New tab"; enabled: win.browseReady&&browser.tabCount<8; onClicked: browser.newTab() }
+                        Action { text: "×"; Accessible.name: "Close active tab"; enabled: win.browseReady&&browser.tabCount>1; onClicked: browser.closeTab() }
+                    }
                     LabelText { text: browser.location; font.pixelSize: tokens.section; font.bold: true; Layout.fillWidth: true; elide: Text.ElideMiddle }
                     LabelText { visible: browser.sessionState==="active"; text: browser.chosenFolder; color: tokens.brand; Layout.fillWidth: true; wrapMode: Text.WrapAnywhere }
                     ColumnLayout {
