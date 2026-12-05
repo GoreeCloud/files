@@ -4,7 +4,7 @@ import { displayPath, ProtocolError } from "../sdk/discovery.mjs";
 import { places, root, parentPath, breadcrumbPaths, fileLabel, requestFor, sampleResponse, selectionSummary } from "./sample.mjs";
 
 const $=id=>document.getElementById(id);
-const icons=new Set(["home","folder","file","shield","lock","arrowLeft","arrowRight","chevronRight","search","close","info"]);
+const icons=new Set(["home","folder","file","shield","lock","arrowLeft","arrowRight","chevronRight","search","close","info","list","grid"]);
 function icon(name) {
   if(!icons.has(name)) throw new Error("Unknown icon");
   const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
@@ -18,7 +18,7 @@ function element(tag,className,text) { const n=document.createElement(tag);if(cl
 function button(text,fn,cls="gc-button gc-button--quiet") { const b=element("button",cls,text);b.type="button";b.addEventListener("click",fn);return b; }
 for(const el of document.querySelectorAll("[data-icon]")) el.append(icon(el.dataset.icon));
 
-let path=root,query="",history=[root],cursor=0,selected=null,visible=[],epoch=0,detailEpoch=0,lastDetailTrigger=null;
+let path=root,query="",history=[root],cursor=0,inspected=null,visible=[],epoch=0,detailEpoch=0,lastDetailTrigger=null;
 const checked=new Set();
 const kindLabel={file:"File",directory:"Folder",symlink:"Link",other:"Other"};
 const theme=$("appearance");
@@ -26,8 +26,8 @@ theme.addEventListener("change",()=>applyTheme(document.documentElement,{mode:th
 applyTheme(document.documentElement,{mode:theme.value,accent:"ember"});
 function scenario(){return $("scenario").value;}
 function closeDetails(restore=false) {
-  detailEpoch++;selected=null;$("inspector").hidden=true;$("detail-body").replaceChildren();
-  for(const row of $("entries").children)row.classList.remove("selected");
+  detailEpoch++;inspected=null;$("inspector").hidden=true;$("detail-body").replaceChildren();
+  for(const row of $("entries").children){row.classList.remove("inspected");row.querySelector(".inspect-trigger").setAttribute("aria-expanded","false");}
   if(restore&&lastDetailTrigger?.isConnected)lastDetailTrigger.focus();
   lastDetailTrigger=null;
 }
@@ -63,7 +63,15 @@ $("search-form").addEventListener("submit",e=>{e.preventDefault();query=$("query
 $("clear").addEventListener("click",()=>{query="";$("query").value="";load();$("query").focus();});
 $("scenario").addEventListener("change",()=>load());
 $("sort").addEventListener("change",()=>{closeDetails();renderRows();});
-$("select-all").addEventListener("click",()=>{for(const f of visible)checked.add(f.path_hex);updateSelection();});
+function setView(view){
+  $("listing").dataset.view=view;
+  $("view-list").setAttribute("aria-pressed",String(view==="list"));
+  $("view-grid").setAttribute("aria-pressed",String(view==="grid"));
+}
+$("view-list").addEventListener("click",()=>setView("list"));
+$("view-grid").addEventListener("click",()=>setView("grid"));
+setView("list");
+$("select-all").addEventListener("click",()=>{for(const f of visible)checked.add(f.path_hex);updateSelection();$("clear-selection").focus();});
 $("clear-selection").addEventListener("click",()=>{checked.clear();updateSelection();$("select-all").focus();});
 $("retry").addEventListener("click",()=>load());
 $("close-details").addEventListener("click",()=>closeDetails(true));
@@ -94,7 +102,7 @@ function updateSelection(){
   $("clear-selection").hidden=summary.count===0;
   $("selection-summary").hidden=summary.count===0;
   $("selection-summary").textContent=summary.count+" selected · "+sizeLabel(summary.bytes)+" known file size"+
-    (summary.unknown?" · "+summary.unknown+" size not reported":"");
+    (summary.unknown?" · "+summary.unknown+" unknown sizes":"");
 }
 function renderRows(){
   const order=$("sort").value;
@@ -106,7 +114,7 @@ function renderRows(){
     if(b.kind==="directory"&&a.kind!=="directory")return 1;
     return byName(a,b);
   }).map(f=>{
-    const row=element("li","file-row"+(selected===f.path_hex?" selected":""));
+    const row=element("li","file-row"+(inspected===f.path_hex?" inspected":""));
     row.dataset.path=f.path_hex;
     const select=element("label","select-target");
     const checkbox=element("input");checkbox.type="checkbox";
@@ -120,7 +128,7 @@ function renderRows(){
     if(query){const context=element("small");context.append(labelText(displayPath(parentPath(f.path_hex))));texts.append(context);}
     name.append(texts);name.addEventListener("click",()=>f.kind==="directory"?navigate(f.path_hex):showDetails(f.path_hex,name,row));
     const info=button("",()=>showDetails(f.path_hex,info,row),"gc-button gc-button--quiet gc-button--icon");
-    info.setAttribute("aria-label","Details for "+fileLabel(f.path_hex));info.append(icon("info"));
+    info.classList.add("inspect-trigger");info.setAttribute("aria-controls","inspector");info.setAttribute("aria-expanded",String(inspected===f.path_hex));info.setAttribute("aria-label","Details for "+f.display_path);info.append(icon("info"));
     row.append(select,name,element("span","type",kindLabel[f.kind]),element("span","size",sizeLabel(f.bytes)),info);
     return row;
   });
@@ -159,8 +167,8 @@ async function load(){
   $("listing").setAttribute("aria-busy","false");
 }
 async function showDetails(target,trigger,row){
-  const ticket=++detailEpoch;selected=target;lastDetailTrigger=trigger;
-  for(const el of $("entries").children)el.classList.toggle("selected",el===row);
+  const ticket=++detailEpoch;inspected=target;lastDetailTrigger=trigger;
+  for(const el of $("entries").children){el.classList.toggle("inspected",el===row);el.querySelector(".inspect-trigger").setAttribute("aria-expanded",String(el===row));}
   $("inspector").hidden=false;$("detail-body").replaceChildren(element("p","","Loading metadata…"));
   await new Promise(resolve=>requestAnimationFrame(()=>resolve()));
   if(ticket!==detailEpoch)return;
