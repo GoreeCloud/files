@@ -23,6 +23,8 @@
 #include <QUuid>
 #include <QElapsedTimer>
 #include <QTemporaryDir>
+#include <QQuickItem>
+#include <QKeyEvent>
 
 class Browser final : public QObject {
     Q_OBJECT
@@ -39,6 +41,7 @@ class Browser final : public QObject {
     Q_PROPERTY(QStringList selectedIds READ selectedIds NOTIFY selectionChanged)
     Q_PROPERTY(QString selectionSummary READ selectionSummary NOTIFY selectionChanged)
     Q_PROPERTY(QString sortMode READ sortMode NOTIFY changed)
+    Q_PROPERTY(int cursorIndex READ cursorIndex NOTIFY selectionChanged)
 public:
     explicit Browser(QObject *parent=nullptr):QObject(parent) {
         process.setProgram(QCoreApplication::applicationDirPath()+"/native_preview");
@@ -105,8 +108,31 @@ public:
         if(!count)return {};
         return QString::number(count)+" selected · "+total+" B known"+(unknown?" · "+QString::number(unknown)+" unknown sizes":"");
     }
+    int cursorIndex()const{return indexOf(cursorId);}
+    Q_INVOKABLE void stepCursor(int delta,bool extend){
+        if(!canSelect()||rows.isEmpty()||delta==0||delta>64||delta< -64)return;
+        const int old=cursorIndex();
+        moveCursor(old<0?(delta<0?int(rows.size())-1:0):std::clamp(old+delta,0,int(rows.size())-1),extend);
+    }
+    Q_INVOKABLE void moveCursor(int index,bool extend){
+        if(!canSelect()||index<0||index>=rows.size())return;
+        const QString next=idAt(index);
+        if(extend){
+            if(indexOf(anchorId)<0)anchorId=cursorIndex()>=0?cursorId:next;
+            const int start=indexOf(anchorId);
+            checked.clear();
+            for(int i=std::min(start,index);i<=std::max(start,index);++i)checked.insert(idAt(i));
+        }else anchorId=next;
+        cursorId=next;emit selectionChanged();
+    }
+    Q_INVOKABLE void toggleCursor(){
+        if(canSelect()&&cursorIndex()>=0)select(cursorId,!checked.contains(cursorId));
+    }
+    Q_INVOKABLE void openCursor(){if(canSelect()&&cursorIndex()>=0)open(cursorIndex());}
+    Q_INVOKABLE void inspectCursor(){if(canSelect()&&cursorIndex()>=0)inspect(cursorIndex());}
     Q_INVOKABLE void select(const QString &id,bool enabled){
-        if(running||!browsing()||!std::any_of(rows.cbegin(),rows.cend(),[&](const QVariant &v){return v.toMap().value("id")==id;}))return;
+        if(!canSelect()||indexOf(id)<0)return;
+        cursorId=id;anchorId=id;
         if(enabled)checked.insert(id);else checked.remove(id);
         emit selectionChanged();
     }
@@ -115,10 +141,10 @@ public:
         for(const auto &row:rows)checked.insert(row.toMap().value("id").toString());
         emit selectionChanged();
     }
-    Q_INVOKABLE void clearSelection(){if(!checked.isEmpty()){checked.clear();emit selectionChanged();}}
+    Q_INVOKABLE void clearSelection(){checked.clear();anchorId=cursorId;emit selectionChanged();}
     Q_INVOKABLE void sort(const QString &mode){
         if(running||!browsing()||!QStringList{"name","size","type"}.contains(mode)||mode==ordering)return;
-        ordering=mode;sortRows();emit changed();
+        ordering=mode;sortRows();anchorId=cursorId;emit changed();emit selectionChanged();
     }
     Q_INVOKABLE void prepareFolder(const QUrl &url){
         if(running||local.state()!=QProcess::NotRunning||!url.isLocalFile()||!url.host().isEmpty())return;
@@ -159,6 +185,15 @@ private:
     QElapsedTimer approvalClock;
     QString state="sample",folderLabel,label,ordering="name";
     QSet<QString> checked;
+    QString cursorId,anchorId;
+    QString idAt(int i)const{return i>=0&&i<rows.size()?rows[i].toMap().value("id").toString():QString{};}
+    int indexOf(const QString &id)const{
+        if(id.isEmpty())return -1;
+        for(int i=0;i<rows.size();++i)if(idAt(i)==id)return i;
+        return -1;
+    }
+    bool canSelect()const{return !running&&browsing();}
+    void resetSelection(){checked.clear();cursorId.clear();anchorId.clear();emit selectionChanged();}
     bool browsing()const{return state=="sample"||state=="active";}
     // At most 64 uint64 values. Decimal addition preserves totals beyond uint64.
     static QString addDecimal(const QString &a,const QString &b){
@@ -189,7 +224,7 @@ private:
             return cmp==0?x.value("id").toString()<y.value("id").toString():cmp<0;
         });
     }
-    void clearNavigation(){rows.clear();clearSelection();info.clear();current="2e";history=QStringList{"2e"};cursor=0;output.clear();request.clear();}
+    void clearNavigation(){rows.clear();resetSelection();info.clear();current="2e";history=QStringList{"2e"};cursor=0;output.clear();request.clear();}
     void closeLocal(const QString &reason){
         state="closed";running=false;localDeadline.stop();consentDeadline.stop();expiry.stop();
         clearNavigation();localBuffer.clear();folderBytes.clear();folderLabel.clear();label.clear();
@@ -263,7 +298,7 @@ private:
     void send(const QString &op,const QString &path,const QString &query={}){
         if(running||!validPath(path)||(state!="sample"&&state!="active"))return;
         if(state=="active"&&(!approvalClock.isValid()||approvalClock.elapsed()>=30*60*1000)){closeLocal("Folder access expired");return;}
-        operation=op;target=path;info.clear();if(op!="inspect"){rows.clear();clearSelection();}
+        operation=op;target=path;info.clear();if(op!="inspect"){rows.clear();resetSelection();}
         QJsonObject body{{"version",1},{"operation",op},{"provider",state=="active"?"p-"+label:"sample-local"},{"grant",state=="active"?"g-"+label:"sample-read"},{"path_hex",path}};
         if(op!="inspect"){body["include_hidden"]=false;body["entries"]=64;body["scanned"]=10000;body["depth"]=op=="list"?0:16;}
         if(op=="search")body["query"]=query;
@@ -312,7 +347,8 @@ int main(int argc,char **argv){
     app.setWindowIcon(approvedIcon);
     const auto args=app.arguments();bool gridSmoke=args.size()==3&&args[1]=="--grid-smoke";bool smoke=args.size()==3&&(args[1]=="--smoke"||gridSmoke);
     bool sessionSmoke=args.size()==3&&args[1]=="--session-smoke";
-    if(args.size()!=1&&!smoke&&!sessionSmoke)return 2;
+    bool keySmoke=args.size()==3&&args[1]=="--keyboard-smoke";
+    if(args.size()!=1&&!smoke&&!sessionSmoke&&!keySmoke)return 2;
     Browser browser; QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("browser",&browser);
     engine.load(QUrl("qrc:/Main.qml"));
@@ -368,6 +404,52 @@ int main(int argc,char **argv){
         });
         QTimer::singleShot(20000,&app,[&]{app.exit(1);});
     }
+    if(keySmoke){
+        QObject::connect(&browser,&Browser::finished,&app,[&]{
+            if(browser.entries().size()!=10){app.exit(1);return;}
+            QTimer::singleShot(100,&app,[&]{
+                auto list=window->findChild<QQuickItem*>("nativeList");
+                auto grid=window->findChild<QQuickItem*>("nativeGrid");
+                auto search=window->findChild<QQuickItem*>("fileSearch");
+                if(!list||!grid||!search){app.exit(1);return;}
+                auto key=[&](int code,Qt::KeyboardModifiers mods=Qt::NoModifier){
+                    QKeyEvent press(QEvent::KeyPress,code,mods);
+                    QCoreApplication::sendEvent(window,&press);
+                    QKeyEvent release(QEvent::KeyRelease,code,mods);
+                    QCoreApplication::sendEvent(window,&release);
+                };
+                list->forceActiveFocus();
+                key(Qt::Key_Home);key(Qt::Key_Down,Qt::ShiftModifier);key(Qt::Key_Down,Qt::ShiftModifier);
+                bool ok=browser.cursorIndex()==2&&browser.selectedIds().size()==3;
+                key(Qt::Key_Up,Qt::ShiftModifier);
+                ok=ok&&browser.cursorIndex()==1&&browser.selectedIds().size()==2;
+                key(Qt::Key_Space);ok=ok&&browser.selectedIds().size()==1;
+                key(Qt::Key_A,Qt::ControlModifier);ok=ok&&browser.selectedIds().size()==10;
+                browser.clearSelection();browser.toggleCursor();
+                search->forceActiveFocus();search->setProperty("text","fixture query");
+                key(Qt::Key_A,Qt::ControlModifier);
+                ok=ok&&browser.selectedIds().size()==1&&search->property("selectedText")=="fixture query";
+                search->setProperty("text","");
+                list->forceActiveFocus();key(Qt::Key_Escape);
+                ok=ok&&browser.selectedIds().isEmpty();
+                key(Qt::Key_End);ok=ok&&browser.cursorIndex()==9;
+                const auto id=browser.entries().at(9).toMap().value("id");
+                browser.sort("size");ok=ok&&browser.cursorIndex()>=0&&browser.entries().at(browser.cursorIndex()).toMap().value("id")==id;
+                window->setProperty("gridMode",true);grid->forceActiveFocus();
+                key(Qt::Key_Home);key(Qt::Key_Right,Qt::ShiftModifier);
+                ok=ok&&browser.cursorIndex()==1&&browser.selectedIds().size()==2;
+                browser.moveCursor(64,true);ok=ok&&browser.selectedIds().size()==2;
+                key(Qt::Key_Right,Qt::ShiftModifier);key(Qt::Key_Right,Qt::ShiftModifier);
+                ok=ok&&browser.cursorIndex()==3&&browser.selectedIds().size()==4;
+                if(!ok){qCritical()<<"Keyboard qualification failed"<<browser.cursorIndex()<<browser.selectedIds().size();app.exit(1);return;}
+                const auto image=window->grabWindow();
+                if(image.isNull()||!image.save(args[2])){app.exit(1);return;}
+                qInfo()<<"PASS native keyboard events, anchored range contraction, focus isolation, exact identities, sort and grid";
+                app.exit(0);
+            });
+        });
+        QTimer::singleShot(20000,&app,[&]{app.exit(1);});
+    }
     std::unique_ptr<QTemporaryDir> fixture;
     if(sessionSmoke){
         fixture=std::make_unique<QTemporaryDir>();
@@ -387,7 +469,7 @@ int main(int argc,char **argv){
                 QTimer::singleShot(200,&app,[&]{
                     auto image=window->grabWindow();if(image.isNull()||!image.save(args[2])){app.exit(1);return;}
                     browser.revokeFolder();
-                    if(browser.sessionState()!="closed"||!browser.entries().isEmpty()||!browser.details().isEmpty()||!browser.selectedIds().isEmpty()){app.exit(1);return;}
+                    if(browser.sessionState()!="closed"||!browser.entries().isEmpty()||!browser.details().isEmpty()||!browser.selectedIds().isEmpty()||browser.cursorIndex()!=-1){app.exit(1);return;}
                     qInfo()<<"PASS native prepared/approved discovery and revocation clears metadata";app.exit(0);
                 });
             }
