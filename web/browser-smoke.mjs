@@ -26,7 +26,9 @@ try{
     assert.equal(await page.locator("#entries li").count(),9);
     assert.equal(await page.locator(".gc-card").count(),0);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-    assert.ok(await page.locator(".product-symbol use").count());
+    assert.ok(await page.locator("img.product-symbol").evaluate(e=>e.complete&&e.naturalWidth===128));
+    assert.equal(await page.locator('link[rel="icon"]').getAttribute("href"),"identity/app-icon.svg");
+    assert.equal((await page.request.get(new URL("identity/app-icon.svg",url).href)).status(),200);
     await page.screenshot({path:resolve(evidence,"desktop-light.png"),fullPage:true});
   });
   await check("directory navigation, parent, history and keyboard",async()=>{

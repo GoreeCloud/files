@@ -43,3 +43,6 @@ jobs:
         run: |
           cargo +1.85.0 build -p gc-files-core --example native_session --locked --offline
           python3 native/test-session.py target/debug/examples/native_session
+      - name: Approved Files icon integrity
+        run: |
+          printf '%s  assets/identity/app-icon.svg\n' a3b78671721529317a844809027ff3a10bf4f31346b268e05102ba560a70fdaa | sha256sum -c -

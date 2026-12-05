@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 const paths=new Map([
   ["/web/","web/index.html"],["/web/index.html","web/index.html"],
   ...["workspace.css","workspace.mjs","sample.mjs","vendor/gc-ui/tokens.css","vendor/gc-ui/components.css","vendor/gc-ui/theme.js","vendor/gc-ui/gc-icons.svg"].map(p=>["/web/"+p,"web/"+p]),
+  ["/web/identity/app-icon.svg","assets/identity/app-icon.svg"],
   ["/sdk/discovery.mjs","sdk/discovery.mjs"]
 ]);
 const types={html:"text/html",css:"text/css",mjs:"text/javascript",js:"text/javascript",svg:"image/svg+xml"};
