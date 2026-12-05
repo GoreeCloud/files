@@ -7,3 +7,5 @@ The scoped copy prototype is restricted to explicit local roots and new names; s
 The optional local journal stores hex-encoded path bytes (not encryption) in a private 0700 directory with 0600 records. Never use it as shared remote state or automatically replay interrupted intents. See docs/OPERATION-JOURNAL.md.
 
 The in-process access registry is a policy foundation for trusted host administration and authenticated-principal dispatch, not authentication or a transport. Never expose registry administration or the existing CLI to remote callers; see docs/ACCESS.md.
+
+The bounded JSON gateway contract is not a remote service. An authenticated caller and independent transport controls are required before exposure; see docs/GATEWAY-CONTRACT.md.

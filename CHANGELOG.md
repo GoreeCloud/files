@@ -12,3 +12,4 @@
 - Linux descriptor-scoped recursive filename search with global scan/result limits, bounded depth-first traversal and partial-result reporting.
 - File Connect local read-only provider interface, explicit capability negotiation and developer CLI inspection.
 - Linux in-process provider-scoped read-only request and grant enforcement with explicit denial, expiry and revocation.
+- Versioned bounded JSON discovery request/response contract with strict schema, byte-safe paths and grant enforcement.

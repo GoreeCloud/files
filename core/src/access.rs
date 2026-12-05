@@ -232,6 +232,25 @@ impl Registry {
         request: Request<'_>,
         clock: impl Fn() -> Instant,
     ) -> Result<Response, PolicyError> {
+        self.execute_with_clock_mapped(principal, request, clock, Ok)
+    }
+
+    pub(crate) fn execute_mapped<T>(
+        &self,
+        principal: &PrincipalId,
+        request: Request<'_>,
+        map: impl FnOnce(Response) -> Result<T, PolicyError>,
+    ) -> Result<T, PolicyError> {
+        self.execute_with_clock_mapped(principal, request, Instant::now, map)
+    }
+
+    fn execute_with_clock_mapped<T>(
+        &self,
+        principal: &PrincipalId,
+        request: Request<'_>,
+        clock: impl Fn() -> Instant,
+        map: impl FnOnce(Response) -> Result<T, PolicyError>,
+    ) -> Result<T, PolicyError> {
         let grant = self.grants.get(request.grant).ok_or(PolicyError::Denied)?;
         if grant.revoked
             || clock() >= grant.expires
@@ -270,11 +289,12 @@ impl Registry {
                 .search(path, query, include_hidden, limits)
                 .map(Response::Report),
         };
+        // Map backend errors before serialization; retain only the fixed policy error.
+        let response = response.map_err(|_| PolicyError::Unavailable).and_then(map);
         if clock() >= grant.expires {
             return Err(PolicyError::Denied);
         }
-        // Do not leak filesystem paths or raw backend error strings across the boundary.
-        response.map_err(|_| PolicyError::Unavailable)
+        response
     }
 }
 
@@ -589,6 +609,26 @@ mod tests {
         );
         assert_eq!(calls.get(), 2);
     }
+    #[test]
+    fn expiry_during_response_mapping_discards_encoded_payload() {
+        let (_f, mut r) = setup();
+        let now = Instant::now();
+        r.issue_at(spec(), now).unwrap();
+        let mapped = Cell::new(false);
+        let end = now + spec().ttl;
+        let result = r.execute_with_clock_mapped(
+            &principal(),
+            inspect(&provider(), &grant(), "report"),
+            || if mapped.get() { end } else { now },
+            |_| {
+                mapped.set(true);
+                Ok(vec![1, 2, 3])
+            },
+        );
+        assert!(mapped.get());
+        assert_eq!(result.unwrap_err(), PolicyError::Denied);
+    }
+
     #[test]
     fn revoked_ids_not_reusable_and_bad_ttl_denied() {
         let (_f, mut r) = setup();
