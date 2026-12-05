@@ -8,7 +8,7 @@ use std::{
     process::ExitCode,
 };
 
-const HELP: &str = "gc-files — local developer foundation\n\nUsage:\n  gc-files list <directory> [--hidden] [--limit N] [--scan-limit N]\n  gc-files inspect <path>\n  gc-files search <directory> <query> [--hidden] [--limit N] [--scan-limit N] [--depth N]\n  gc-files copy-new <root> <source-relative> <new-name> --apply (Linux only)\n  gc-files --help | --version\n\nExit: 0 success, 1 IO error, 2 invalid arguments, 3 incomplete results, 4 publication/durability or receipt unconfirmed.\nPaths printed in escaped debug form; not a machine-readable API.\n";
+const HELP: &str = "gc-files — local developer foundation\n\nUsage:\n  gc-files list <directory> [--hidden] [--limit N] [--scan-limit N]\n  gc-files inspect <path>\n  gc-files search <directory> <query> [--hidden] [--limit N] [--scan-limit N] [--depth N]\n  gc-files copy-new <root> <source-relative> <new-name> --apply (Linux only)\n  gc-files copy-journaled <journal> <id> <root> <source-relative> <new-name> --apply (Linux only)\n  gc-files journal-status <journal> <id> (Linux only)\n  gc-files --help | --version\n\nExit: 0 success, 1 IO error, 2 invalid arguments, 3 incomplete results, 4 publication/durability or receipt unconfirmed.\nPaths printed in escaped debug form; not a machine-readable API.\n";
 
 fn line(w: &mut impl Write, e: &Entry) -> io::Result<()> {
     writeln!(
@@ -59,6 +59,58 @@ fn run(args: Vec<OsString>, w: &mut impl Write) -> Result<u8, (u8, String)> {
             write!(w, "{HELP}").map_err(io_error)?;
         }
         return Ok(0);
+    }
+    if matches!(cmd, "copy-journaled" | "journal-status") {
+        if (cmd == "copy-journaled" && (args.len() != 7 || args[6] != "--apply"))
+            || (cmd == "journal-status" && args.len() != 3)
+        {
+            return Err(usage_error(
+                "invalid journal command arguments; copy-journaled requires --apply",
+            ));
+        }
+        #[cfg(target_os = "linux")]
+        {
+            use gc_files_core::{
+                journal::{Journal, JournalStatus},
+                scoped::ScopedRoot,
+            };
+            let id = args[2]
+                .to_str()
+                .ok_or_else(|| usage_error("ASCII operation ID required"))?;
+            let journal = Journal::open(Path::new(&args[1])).map_err(io_error)?;
+            let status = if cmd == "copy-journaled" {
+                let root = ScopedRoot::open(Path::new(&args[3])).map_err(io_error)?;
+                journal
+                    .copy_new(
+                        id,
+                        &root,
+                        Path::new(&args[4]),
+                        Path::new(&args[5]),
+                        64 * 1024 * 1024,
+                    )
+                    .map_err(|e| {
+                        (
+                            4,
+                            format!("{e}; inspect journal-status; do not retry blindly"),
+                        )
+                    })?
+            } else {
+                journal.status(id).map_err(io_error)?
+            };
+            let code = match status {
+                JournalStatus::Published { .. } | JournalStatus::Missing => 0,
+                _ => 4,
+            };
+            writeln!(w, "{status:?}").map_err(|_| {
+                (
+                    4,
+                    "journal receipt output failed; inspect status; do not retry blindly".into(),
+                )
+            })?;
+            return Ok(code);
+        }
+        #[cfg(not(target_os = "linux"))]
+        return Err(usage_error("journal commands are supported on Linux only"));
     }
     if cmd == "copy-new" {
         if args.len() != 5 || args[4] != "--apply" {
