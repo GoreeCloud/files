@@ -66,7 +66,7 @@ try{
     await page.getByRole("checkbox",{name:"Select Documents",exact:true}).focus();
     await page.keyboard.press("Control+a");
     assert.equal(await page.locator("#entries input:checked").count(),9);
-    assert.ok((await page.locator("#selection-summary").innerText()).includes("5 size not reported"));
+    assert.ok((await page.locator("#selection-summary").innerText()).includes("5 unknown sizes"));
     await page.screenshot({path:resolve(evidence,"desktop-selection.png"),fullPage:true});
     await page.keyboard.press("Escape");
     assert.equal(await page.locator("#entries input:checked").count(),0);
@@ -79,6 +79,30 @@ try{
     assert.equal(await page.locator("#entries input:checked").count(),0);
     await page.locator("#places").getByRole("button",{name:"Home",exact:true}).click();await ready();
     await page.locator("#sort").selectOption("name");
+  });
+  await check("distinct inspection and selection, list/grid switch",async()=>{
+    const row=page.locator("#entries li").filter({hasText:"Welcome.txt"});
+    const checkbox=row.getByRole("checkbox");
+    await checkbox.check();
+    await row.getByRole("button",{name:"Details for Welcome.txt",exact:true}).click();
+    await page.locator("#detail-body dl").waitFor();
+    assert.equal(await row.evaluate(e=>e.classList.contains("checked")&&e.classList.contains("inspected")),true);
+    await checkbox.uncheck();
+    assert.equal(await row.evaluate(e=>!e.classList.contains("checked")&&e.classList.contains("inspected")),true);
+    assert.equal(await page.locator("#selection-summary").isVisible(),false);
+    assert.equal(await row.locator(".inspect-trigger").getAttribute("aria-expanded"),"true");
+    await page.getByRole("button",{name:"Grid view",exact:true}).click();
+    assert.equal(await page.locator("#listing").getAttribute("data-view"),"grid");
+    assert.equal(await page.locator("#columns").isVisible(),false);
+    assert.equal(await page.locator("#inspector").isVisible(),true);
+    await checkbox.check();
+    await page.screenshot({path:resolve(evidence,"desktop-grid-inspector.png"),fullPage:true});
+    await page.getByRole("button",{name:"List view",exact:true}).click();
+    assert.equal(await checkbox.isChecked(),true);
+    await page.locator("#close-details").click();
+    assert.equal(await checkbox.isChecked(),true);
+    assert.equal(await row.locator(".inspect-trigger").getAttribute("aria-expanded"),"false");
+    await page.locator("#clear-selection").click();
   });
   await check("partial, denied, unavailable and empty results",async()=>{
     await page.locator(".scenarios summary").click();
@@ -106,6 +130,9 @@ try{
     await page.locator("#entries input[type=checkbox]").first().check();
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await page.locator("#clear-selection").click();
+    await page.getByRole("button",{name:"Grid view",exact:true}).click();
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await page.screenshot({path:resolve(evidence,"mobile-grid.png"),fullPage:true});
     await page.setViewportSize({width:320,height:720});
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await page.locator("#places").getByRole("button",{name:"Empty",exact:true}).focus();

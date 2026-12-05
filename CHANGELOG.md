@@ -17,3 +17,4 @@
 - Dependency-free discovery client SDK with bounded response validation, byte-safe display labels and real Rust gateway interoperability fixtures.
 - Synthetic responsive Files web workspace with directory browsing, search, sorting and metadata inspection, using pinned GC UI Stable assets.
 - Compact synthetic web workspace toolbar and visible-only multi-selection with exact metadata totals.
+- Separate inspection and checked states; add responsive icon-grid and list browsing views.
