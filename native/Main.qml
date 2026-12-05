@@ -14,6 +14,64 @@ ApplicationWindow {
     title: "GoreeCloud Files — Native development preview"
     property bool dark: false
     property bool gridMode: false
+    readonly property bool browseReady: !browser.busy && (browser.sessionState==="sample" || browser.sessionState==="active") && !chooser.visible
+    function handleFileKey(event, grid) {
+        if (!browseReady) return
+        const shift = (event.modifiers & Qt.ShiftModifier) !== 0
+        const ctrl = (event.modifiers & Qt.ControlModifier) !== 0
+        if (event.modifiers & (Qt.AltModifier | Qt.MetaModifier)) return
+        if (ctrl) {
+            if (event.key === Qt.Key_A && !shift) { browser.selectShown(); event.accepted=true }
+            return
+        }
+        let columns = grid ? Math.max(1,Math.floor(fileGrid.width/fileGrid.cellWidth)) : 1
+        switch(event.key) {
+        case Qt.Key_Up: browser.stepCursor(-columns,shift); break
+        case Qt.Key_Down: browser.stepCursor(columns,shift); break
+        case Qt.Key_Left: if (!grid) return; browser.stepCursor(-1,shift); break
+        case Qt.Key_Right: if (!grid) return; browser.stepCursor(1,shift); break
+        case Qt.Key_Home: browser.moveCursor(0,shift); break
+        case Qt.Key_End: browser.moveCursor(browser.entries.length-1,shift); break
+        case Qt.Key_Space: if (!shift) browser.toggleCursor(); else return; break
+        case Qt.Key_Return:
+        case Qt.Key_Enter: if (!shift) { query.clear(); browser.openCursor() } else return; break
+        case Qt.Key_Escape: browser.clearSelection(); break
+        case Qt.Key_I: if (!shift) browser.inspectCursor(); else return; break
+        default: return
+        }
+        event.accepted=true
+    }
+    function focusFiles() {
+        if (!browseReady) return
+        const view = gridMode ? fileGrid : fileList
+        view.forceActiveFocus()
+        if (browser.cursorIndex<0 && browser.entries.length>0) browser.moveCursor(0,false)
+    }
+    Shortcut {
+        sequence: "Ctrl+F"
+        enabled: win.browseReady
+        onActivated: { query.forceActiveFocus(); query.selectAll() }
+    }
+    Shortcut {
+        sequence: "F5"
+        enabled: win.browseReady && (fileList.activeFocus || fileGrid.activeFocus)
+        onActivated: { query.clear(); browser.refresh() }
+    }
+    Shortcut {
+        sequence: "Alt+Left"
+        enabled: win.browseReady && (fileList.activeFocus || fileGrid.activeFocus) && browser.canBack
+        onActivated: { query.clear(); browser.back() }
+    }
+    Shortcut {
+        sequence: "Alt+Right"
+        enabled: win.browseReady && (fileList.activeFocus || fileGrid.activeFocus) && browser.canForward
+        onActivated: { query.clear(); browser.forward() }
+    }
+    Shortcut {
+        sequence: "Alt+Up"
+        enabled: win.browseReady && (fileList.activeFocus || fileGrid.activeFocus) && browser.canUp
+        onActivated: { query.clear(); browser.up() }
+    }
     GcTokens { id: tokens; dark: win.dark }
     color: tokens.canvas
     Connections {
@@ -126,6 +184,7 @@ ApplicationWindow {
                         visible: browser.sessionState==="sample" || browser.sessionState==="active"
                         TextField {
                             id: query
+                            objectName: "fileSearch"
                             Layout.fillWidth: true; implicitHeight: tokens.control; maximumLength: 1024
                             placeholderText: "Search filenames"; color: tokens.text; placeholderTextColor: tokens.soft
                             Accessible.name: "Search filenames"; enabled: !browser.busy
@@ -139,8 +198,8 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         visible: browser.sessionState==="sample"||browser.sessionState==="active"
                         LabelText { text: browser.status; color: tokens.soft; Layout.fillWidth: true; elide: Text.ElideRight }
-                        Action { objectName: "listChoice"; text: "List"; onClicked: win.gridMode=false; activeChoice: !win.gridMode; Accessible.name: win.gridMode?"List view":"List view (active)" }
-                        Action { objectName: "gridChoice"; text: "Grid"; onClicked: win.gridMode=true; activeChoice: win.gridMode; Accessible.name: win.gridMode?"Grid view (active)":"Grid view" }
+                        Action { objectName: "listChoice"; text: "List"; onClicked: { win.gridMode=false; win.focusFiles() } activeChoice: !win.gridMode; Accessible.name: win.gridMode?"List view":"List view (active)" }
+                        Action { objectName: "gridChoice"; text: "Grid"; onClicked: { win.gridMode=true; win.focusFiles() } activeChoice: win.gridMode; Accessible.name: win.gridMode?"Grid view (active)":"Grid view" }
                         ComboBox {
                             id: sortControl
                             Layout.preferredWidth: 104; implicitHeight: tokens.control
@@ -160,11 +219,24 @@ ApplicationWindow {
                         visible: browser.sessionState==="sample"||browser.sessionState==="active"
                         Action { text: "Select shown"; enabled: !browser.busy&&browser.entries.length>browser.selectedIds.length; onClicked: browser.selectShown() }
                         Action { text: "Clear"; enabled: browser.selectedIds.length>0; onClicked: browser.clearSelection(); Accessible.name: "Clear selection" }
+                        Action { text: "Focus files"; enabled: win.browseReady && browser.entries.length>0; onClicked: win.focusFiles(); Accessible.name: "Focus file keyboard navigation" }
                         Item { Layout.fillWidth: true }
                     }
+                    LabelText { text: "Arrows · Shift+arrows range · Space select · Enter open"; color: tokens.soft; visible: win.browseReady && win.width>850; Layout.fillWidth: true; elide: Text.ElideRight }
                     LabelText { visible: browser.selectedIds.length>0; text: browser.selectionSummary; color: tokens.brand; font.bold: true; Layout.fillWidth: true; wrapMode: Text.WrapAnywhere }
                     ListView {
                         id: fileList
+                        activeFocusOnTab: true
+                        keyNavigationEnabled: false
+                        Accessible.name: "File list keyboard navigation"
+                        Keys.onPressed: event => win.handleFileKey(event,false)
+                        Connections {
+                            target: browser
+                            function onSelectionChanged() {
+                                if (fileList.visible && fileList.activeFocus && browser.cursorIndex>=0 && browser.cursorIndex<fileList.count)
+                                    fileList.positionViewAtIndex(browser.cursorIndex, ListView.Contain)
+                            }
+                        }
                         objectName: "nativeList"
                         visible: !win.gridMode
                         Layout.fillWidth: true; Layout.fillHeight: true
@@ -180,9 +252,15 @@ ApplicationWindow {
                             color: browser.selectedIds.indexOf(modelData.id)>=0 ? tokens.container : tokens.surface
                             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: tokens.outlineSoft }
                             Rectangle { anchors.left: parent.left; anchors.top: parent.top; anchors.bottom: parent.bottom; width: 3; radius: 2; color: tokens.brand; visible: browser.details.id===row.modelData.id }
+                            Rectangle {
+                                anchors.fill: parent; radius: tokens.radiusSm; color: "transparent"
+                                border.width: 2; border.color: tokens.brand
+                                visible: fileList.activeFocus && browser.cursorIndex===row.index
+                                z: 2
+                            }
                             RowLayout {
                                 anchors.fill: parent; anchors.margins: tokens.space1
-                                Pick { checked: browser.selectedIds.indexOf(row.modelData.id)>=0; enabled: !browser.busy; Accessible.name: "Select "+row.modelData.path; onClicked: browser.select(row.modelData.id,checked) }
+                                Pick { checked: browser.selectedIds.indexOf(row.modelData.id)>=0; enabled: !browser.busy; Accessible.name: "Select "+row.modelData.path; onClicked: { browser.select(row.modelData.id,checked); win.focusFiles() } }
                                 Action {
                                     Layout.fillWidth: true; enabled: !browser.busy
                                     Accessible.name: row.modelData.path
@@ -200,6 +278,17 @@ ApplicationWindow {
                     }
                     GridView {
                         id: fileGrid
+                        activeFocusOnTab: true
+                        keyNavigationEnabled: false
+                        Accessible.name: "File grid keyboard navigation"
+                        Keys.onPressed: event => win.handleFileKey(event,true)
+                        Connections {
+                            target: browser
+                            function onSelectionChanged() {
+                                if (fileGrid.visible && fileGrid.activeFocus && browser.cursorIndex>=0 && browser.cursorIndex<fileGrid.count)
+                                    fileGrid.positionViewAtIndex(browser.cursorIndex, GridView.Contain)
+                            }
+                        }
                         objectName: "nativeGrid"
                         visible: win.gridMode
                         Layout.fillWidth: true; Layout.fillHeight: true
@@ -215,10 +304,16 @@ ApplicationWindow {
                             color: browser.selectedIds.indexOf(modelData.id)>=0?tokens.container:tokens.surface
                             radius: tokens.radiusSm
                             Rectangle { anchors.left: parent.left; anchors.top: parent.top; anchors.bottom: parent.bottom; width: 3; radius: 2; color: tokens.brand; visible: browser.details.id===tile.modelData.id }
+                            Rectangle {
+                                anchors.fill: parent; radius: tokens.radiusSm; color: "transparent"
+                                border.width: 2; border.color: tokens.brand
+                                visible: fileGrid.activeFocus && browser.cursorIndex===tile.index
+                                z: 2
+                            }
                             ColumnLayout {
                                 anchors.fill: parent; anchors.margins: tokens.space1; spacing: 0
                                 RowLayout {
-                                    Pick { checked: browser.selectedIds.indexOf(tile.modelData.id)>=0; enabled: !browser.busy; Accessible.name: "Select "+tile.modelData.path; onClicked: browser.select(tile.modelData.id,checked) }
+                                    Pick { checked: browser.selectedIds.indexOf(tile.modelData.id)>=0; enabled: !browser.busy; Accessible.name: "Select "+tile.modelData.path; onClicked: { browser.select(tile.modelData.id,checked); win.focusFiles() } }
                                     Item { Layout.fillWidth: true }
                                     Action { text: "Info"; enabled: !browser.busy; Accessible.name: "Details for "+tile.modelData.path; onClicked: browser.inspect(tile.index); background: Rectangle { radius: tokens.radiusSm; color: parent.hovered?tokens.tonal:"transparent"; border.color: parent.activeFocus||browser.details.id===tile.modelData.id?tokens.brand:"transparent"; border.width: 2 } }
                                 }
