@@ -6,3 +6,4 @@
 - No application release or GUI claimed.
 - Linux-only scoped copy-new prototype: no replacement, bounded bytes, explicit apply, publication and durability receipts.
 - Opt-in Linux copy journal with immutable intent/outcome records, duplicate operation refusal and read-only interruption reconciliation.
+- Read-only Linux copy-plan with explicit destination conflict reporting and shared argument validation; publication still refuses replacement.

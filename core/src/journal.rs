@@ -88,7 +88,7 @@ fn valid_path(path: &Path, single: bool) -> bool {
         && raw.len() <= 4096
         && !raw.contains(&0)
         && path.components().all(|c| matches!(c, Component::Normal(_)))
-        && (!single || path.components().count() == 1)
+        && (!single || (path.components().count() == 1 && !raw.contains(&b'/')))
 }
 
 impl Journal {
@@ -412,6 +412,11 @@ mod tests {
         assert!(j
             .copy_new("bad", &r, Path::new("source"), Path::new("new"), 0)
             .is_err());
+        for dest in ["new/", "new/."] {
+            assert!(j
+                .copy_new("bad-dest", &r, Path::new("source"), Path::new(dest), 100)
+                .is_err());
+        }
         assert!(execute(&j, &ScopedRoot::open(&log).unwrap(), "same").is_err());
         assert_eq!(fs::read_dir(&log).unwrap().count(), 0);
         fs::set_permissions(&log, fs::Permissions::from_mode(0o755)).unwrap();
