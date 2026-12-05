@@ -14,3 +14,4 @@
 - Linux in-process provider-scoped read-only request and grant enforcement with explicit denial, expiry and revocation.
 - Versioned bounded JSON discovery request/response contract with strict schema, byte-safe paths and grant enforcement.
 - Bounded isolated gateway reader and mandatory exact-session revalidation before metadata disclosure.
+- Dependency-free discovery client SDK with bounded response validation, byte-safe display labels and real Rust gateway interoperability fixtures.

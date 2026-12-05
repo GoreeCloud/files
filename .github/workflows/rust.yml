@@ -24,3 +24,10 @@ jobs:
         run: cargo +1.85.0 test --workspace --locked --offline
       - name: Build
         run: cargo +1.85.0 build --workspace --locked --offline
+      - name: Discovery client contract
+        run: |
+          node --version
+          fixture="$(mktemp)"
+          trap 'rm -f "$fixture"' EXIT
+          cargo +1.85.0 run -p gc-files-core --example client_contract --locked --offline > "$fixture"
+          GC_FILES_CONTRACT_FIXTURE="$fixture" node --test sdk/discovery.test.mjs
