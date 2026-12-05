@@ -13,3 +13,5 @@ The development gateway JSON boundary decodes strict bounded requests and serial
 The isolated gateway reader requires a bounded framed body and trusted current session/target checks before discovery and after encoding; see TRANSPORT-BOUNDARY.md. No actual network or identity provider integration.
 
 The browser-compatible discovery SDK validates compact v1 response serialization, originating request scope and display-safe filename labels. It has no transport or authentication. See CLIENT-SDK.md.
+
+The web workspace is a synthetic-only UI backed by the existing client SDK; no transport or real filesystem access. See WEB-WORKSPACE.md.

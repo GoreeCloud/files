@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en" data-gc-theme="light" data-gc-accent="ember">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<title>Files — GoreeCloud · Development preview</title>
+<link rel="stylesheet" href="vendor/gc-ui/tokens.css">
+<link rel="stylesheet" href="vendor/gc-ui/components.css">
+<link rel="stylesheet" href="workspace.css">
+<script type="module" src="workspace.mjs"></script>
+</head>
+<body class="gc-app">
+<a class="skip" href="#main">Skip to files</a>
+<div class="shell">
+<header class="masthead">
+  <div class="identity"><span class="product-symbol" data-icon="folder"></span><div><span class="eyebrow">GOREECLOUD</span><strong>Files</strong></div></div>
+  <div class="preview-label"><span data-icon="shield"></span><span>Local preview · sample files only</span></div>
+  <label class="theme-label"><span class="sr-only">Appearance</span><select id="appearance" class="gc-select"><option value="light">Light</option><option value="dark">Dark</option><option value="auto">System</option></select></label>
+</header>
+<div class="workspace">
+  <aside class="places" aria-label="Places">
+    <h2>Places</h2>
+    <nav id="places" class="place-list" aria-label="Sample locations"></nav>
+    <div class="source"><span data-icon="lock"></span><div><strong>Sample storage</strong><p>Read-only · disconnected</p></div></div>
+    <details class="scenarios"><summary>Preview controls</summary><label for="scenario">Simulate response</label><select class="gc-select" id="scenario"><option value="normal">Normal</option><option value="partial">Incomplete</option><option value="denied">Access denied</option><option value="unavailable">Unavailable</option></select><p>These settings affect only the fictional fixture.</p></details>
+  </aside>
+  <main id="main" tabindex="-1" class="main">
+    <div class="heading"><div><p class="eyebrow">SAMPLE WORKSPACE</p><h1 id="heading">Home</h1></div><span id="mode" class="gc-badge gc-badge--brand">Read-only</span></div>
+    <div class="commands" aria-label="File commands">
+      <div class="navigation"><button id="back" type="button" class="gc-button gc-button--quiet gc-button--icon" aria-label="Back" data-icon="arrowLeft"></button><button id="forward" type="button" class="gc-button gc-button--quiet gc-button--icon" aria-label="Forward" data-icon="arrowRight"></button><button id="up" type="button" class="gc-button gc-button--quiet" aria-label="Parent folder"><span data-icon="chevronRight" class="up-icon"></span>Up</button></div>
+      <form id="search-form" class="search"><label class="sr-only" for="query">Search filenames in this folder</label><span data-icon="search"></span><input type="search" id="query" class="gc-input" placeholder="Search filenames" maxlength="1024" autocomplete="off"><button class="gc-button gc-button--secondary" type="submit">Search</button></form>
+    </div>
+    <nav class="breadcrumbs" aria-label="Current folder" id="breadcrumbs"></nav>
+    <div class="listbar"><p id="summary">Loading sample files…</p><div class="list-actions"><button type="button" id="clear" class="gc-button gc-button--quiet" hidden>Clear search</button><label class="sort"><span class="sr-only">Sort displayed results</span><select id="sort" class="gc-select"><option value="name">Name A–Z</option><option value="size">Size descending</option><option value="kind">Type</option></select></label></div></div>
+    <p id="status" class="status" role="status" aria-live="polite"></p>
+    <div id="listing" class="listing" aria-busy="true">
+      <div id="columns" class="columns" aria-hidden="true"><span>Name</span><span>Type</span><span>Size</span><span></span></div>
+      <ul id="entries" aria-label="Files and folders"></ul>
+      <div id="empty" class="empty" hidden><span data-icon="folder"></span><h2 id="empty-title"></h2><p id="empty-description"></p><button id="retry" type="button" class="gc-button gc-button--secondary" hidden>Try again</button></div>
+    </div>
+    <footer class="statusbar"><span id="foot">Fictional metadata · no storage access</span><span>Discovery v1</span></footer>
+  </main>
+  <aside class="inspector" id="inspector" aria-label="File details" hidden>
+    <div class="inspector-head"><h2>Details</h2><button id="close-details" type="button" class="gc-button gc-button--quiet gc-button--icon" aria-label="Close details" data-icon="close"></button></div>
+    <div id="detail-body" class="detail-body" aria-live="polite"></div>
+  </aside>
+</div>
+</div>
+</body>
+</html>

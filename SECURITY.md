@@ -13,3 +13,5 @@ The bounded JSON gateway contract is not a remote service. An authenticated call
 The reader harness requires a trusted verifier and does not authenticate by itself. Never bind it to a live listener or trust user-controlled session labels. See docs/TRANSPORT-BOUNDARY.md.
 
 Client SDK response validation is defense in depth, not proof of authenticated origin or freshness. Render decoded names as untrusted text, retain exact path_hex for identity; see docs/CLIENT-SDK.md.
+
+The web workspace has a fictional in-memory adapter and no live endpoint. The optional browser test serves allowlisted static assets on a transient loopback listener only. See docs/WEB-WORKSPACE.md.
