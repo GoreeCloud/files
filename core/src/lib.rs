@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 #[cfg(target_os = "linux")]
 pub mod journal;
+pub mod provider;
 #[cfg(target_os = "linux")]
 pub mod scoped;
 
