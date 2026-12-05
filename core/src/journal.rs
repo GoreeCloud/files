@@ -68,12 +68,13 @@ impl InventoryReport {
     }
 
     pub fn needs_review(&self) -> bool {
-        self.operations.iter().any(|item| {
-            !matches!(
-                item.state,
-                InventoryState::Observed(JournalStatus::Published { .. })
-            )
-        })
+        self.incomplete()
+            || self.operations.iter().any(|item| {
+                !matches!(
+                    item.state,
+                    InventoryState::Observed(JournalStatus::Published { .. })
+                )
+            })
     }
 }
 
@@ -664,6 +665,12 @@ mod tests {
         let empty = j.inventory(1, 1).unwrap();
         assert!(!empty.incomplete() && !empty.needs_review());
         assert!(empty.operations.is_empty());
+        fs::write(log.join("unknown"), b"fixture").unwrap();
+        let unknown = j.inventory(1, 1).unwrap();
+        assert!(unknown.incomplete() && unknown.needs_review());
+        assert!(unknown.operations.is_empty());
+        fs::remove_file(log.join("unknown")).unwrap();
+
         execute(&j, &r, "one").unwrap();
         let complete = j.inventory(1, 2).unwrap();
         assert!(!complete.incomplete() && !complete.needs_review());

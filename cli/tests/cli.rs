@@ -263,7 +263,7 @@ fn journal_list_is_bounded_private_and_read_only() {
     let out = list(&[]);
     assert!(out.status.success());
     let stdout = String::from_utf8(out.stdout).unwrap();
-    assert!(stdout.contains("op-1\\tPublished { bytes: 7 }"));
+    assert!(stdout.contains("op-1\tPublished { bytes: 7 }"));
     assert!(!stdout.contains("private-filename") && !stdout.contains("copied"));
     assert_eq!(list(&["--scan-limit", "1"]).status.code(), Some(3));
     assert_eq!(list(&["--limit", "0"]).status.code(), Some(2));

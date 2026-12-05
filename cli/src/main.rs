@@ -93,9 +93,9 @@ fn run(args: Vec<OsString>, w: &mut impl Write) -> Result<u8, (u8, String)> {
             let report = journal.inventory(limit, scan_limit).map_err(io_error)?;
             for item in &report.operations {
                 match &item.state {
-                    InventoryState::Observed(status) => writeln!(w, "{}\\t{status:?}", item.id),
+                    InventoryState::Observed(status) => writeln!(w, "{}\t{status:?}", item.id),
                     InventoryState::UnreadableOrInvalid => {
-                        writeln!(w, "{}\\tUnreadableOrInvalid", item.id)
+                        writeln!(w, "{}\tUnreadableOrInvalid", item.id)
                     }
                 }
                 .map_err(io_error)?;
