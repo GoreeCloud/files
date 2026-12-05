@@ -15,7 +15,9 @@ cargo run --locked --offline -p gc-files -- search ./core discovery
 
 Listing, inspection and bounded recursive filename search do not modify source files. Hidden entries excluded by default, child symlinks not followed; filesystem changes may race path-based reads. This is not a security boundary for hostile or remotely accessible directories. No content indexing, general mutating operations, GUI, network gateway, integrations or packages yet. See [architecture](docs/ARCHITECTURE.md) and [security](SECURITY.md).
 
-Linux developer-only: `gc-files copy-new <root> <source-relative> <new-name> --apply` copies up to 64 MiB to a new name directly in the explicitly selected root, without replacing existing data. Requires Linux openat2, procfs and O_TMPFILE; see [limitations](docs/SCOPED-COPY.md). Fetch locked dependencies before offline builds. No remote access authorization.
+Linux developer-only, unjournaled: `gc-files copy-new <root> <source-relative> <new-name> --apply` copies up to 64 MiB to a new name directly in the explicitly selected root, without replacing existing data. Requires Linux openat2, procfs and O_TMPFILE; see [limitations](docs/SCOPED-COPY.md). Fetch locked dependencies before offline builds. No remote access authorization.
+
+Opt-in [private operation journal](docs/OPERATION-JOURNAL.md): `copy-journaled` commits a non-reusable operation intent before copy, records the outcome, and `journal-status` reconciles without replay. Interrupted operations remain uncertain.
 
 Planned: Qt Quick Linux application, mobile/native clients, scoped web gateway, professional file operations, previews, storage providers and ecosystem integration.
 

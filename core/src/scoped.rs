@@ -67,6 +67,11 @@ impl ScopedRoot {
         })
     }
 
+    pub(crate) fn identity(&self) -> io::Result<(u64, u64)> {
+        let m = self.root.metadata()?;
+        Ok((m.dev(), m.ino()))
+    }
+
     /// Copy one regular file into a new single-component name in the root.
     /// Uses an unnamed temporary inode and no-replace publication. Never removes source.
     /// Requires Linux openat2, procfs, O_TMPFILE and link support; fails closed otherwise.

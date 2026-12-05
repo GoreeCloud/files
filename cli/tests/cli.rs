@@ -104,3 +104,56 @@ fn copy_new_requires_apply_and_preserves_existing_file() {
     assert_eq!(fs::read(p.join("copy")).unwrap(), b"synthetic");
     fs::remove_dir_all(&p).unwrap();
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn journal_cli_is_explicit_and_reconciles_without_writing() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = std::env::temp_dir().join(format!("gc-files-journal-cli-{}", std::process::id()));
+    fs::create_dir(&p).unwrap();
+    let root = p.join("root");
+    let log = p.join("journal");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&log).unwrap();
+    fs::set_permissions(&log, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(root.join("source"), b"fixture").unwrap();
+    let bin = env!("CARGO_BIN_EXE_gc-files");
+    let status = || {
+        Command::new(bin)
+            .arg("journal-status")
+            .arg(&log)
+            .arg("test-1")
+            .output()
+            .unwrap()
+    };
+    let copy = |apply: bool| {
+        let mut c = Command::new(bin);
+        c.arg("copy-journaled")
+            .arg(&log)
+            .arg("test-1")
+            .arg(&root)
+            .args(["source", "new"]);
+        if apply {
+            c.arg("--apply");
+        }
+        c.output().unwrap()
+    };
+    assert!(String::from_utf8(status().stdout)
+        .unwrap()
+        .contains("Missing"));
+    assert_eq!(copy(false).status.code(), Some(2));
+    assert_eq!(fs::read_dir(&log).unwrap().count(), 0);
+    assert!(!root.join("new").exists());
+    assert!(copy(true).status.success());
+    let before = fs::read(log.join("test-1.outcome")).unwrap();
+    let out = status();
+    assert!(out.status.success());
+    assert!(String::from_utf8(out.stdout)
+        .unwrap()
+        .contains("Published { bytes: 7 }"));
+    assert_eq!(copy(true).status.code(), Some(4));
+    assert_eq!(fs::read(log.join("test-1.outcome")).unwrap(), before);
+    assert_eq!(fs::read(root.join("new")).unwrap(), b"fixture");
+    assert_eq!(fs::read_dir(&log).unwrap().count(), 2);
+    fs::remove_dir_all(&p).unwrap();
+}

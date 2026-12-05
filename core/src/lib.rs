@@ -2,6 +2,8 @@
 //! Local, read-only discovery. Not an authorization boundary for hostile writers.
 #![forbid(unsafe_code)]
 #[cfg(target_os = "linux")]
+pub mod journal;
+#[cfg(target_os = "linux")]
 pub mod scoped;
 
 use std::{
