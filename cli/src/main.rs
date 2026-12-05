@@ -8,7 +8,7 @@ use std::{
     process::ExitCode,
 };
 
-const HELP: &str = "gc-files — local developer foundation\n\nUsage:\n  gc-files list <directory> [--hidden] [--limit N] [--scan-limit N]\n  gc-files inspect <path>\n  gc-files search <directory> <query> [--hidden] [--limit N] [--scan-limit N] [--depth N]\n  gc-files scoped-inspect <root> <relative-path> (Linux only)\n  gc-files scoped-list <root> <relative-directory> [--hidden] [--limit N] [--scan-limit N] (Linux only)\n  gc-files copy-plan <root> <source-relative> <new-name> (Linux only; read-only)\n  gc-files copy-new <root> <source-relative> <new-name> --apply (Linux only)\n  gc-files copy-journaled <journal> <id> <root> <source-relative> <new-name> --apply (Linux only)\n  gc-files journal-status <journal> <id> (Linux only)\n  gc-files journal-list <journal> [--limit N] [--scan-limit N] (Linux only; read-only)\n  gc-files --help | --version\n\nExit: 0 success, 1 IO error, 2 invalid arguments, 3 incomplete results, 4 publication/durability or receipt unconfirmed, 5 destination occupied.\nPaths printed in escaped debug form; not a machine-readable API.\n";
+const HELP: &str = "gc-files — local developer foundation\n\nUsage:\n  gc-files list <directory> [--hidden] [--limit N] [--scan-limit N]\n  gc-files inspect <path>\n  gc-files search <directory> <query> [--hidden] [--limit N] [--scan-limit N] [--depth N]\n  gc-files scoped-inspect <root> <relative-path> (Linux only)\n  gc-files scoped-list <root> <relative-directory> [--hidden] [--limit N] [--scan-limit N] (Linux only)\n  gc-files scoped-search <root> <relative-directory> <query> [--hidden] [--limit N] [--scan-limit N] [--depth N] (Linux only)\n  gc-files copy-plan <root> <source-relative> <new-name> (Linux only; read-only)\n  gc-files copy-new <root> <source-relative> <new-name> --apply (Linux only)\n  gc-files copy-journaled <journal> <id> <root> <source-relative> <new-name> --apply (Linux only)\n  gc-files journal-status <journal> <id> (Linux only)\n  gc-files journal-list <journal> [--limit N] [--scan-limit N] (Linux only; read-only)\n  gc-files --help | --version\n\nExit: 0 success, 1 IO error, 2 invalid arguments, 3 incomplete results, 4 publication/durability or receipt unconfirmed, 5 destination occupied.\nPaths printed in escaped debug form; not a machine-readable API.\n";
 
 fn line(w: &mut impl Write, e: &Entry) -> io::Result<()> {
     writeln!(
@@ -240,7 +240,10 @@ fn run(args: Vec<OsString>, w: &mut impl Write) -> Result<u8, (u8, String)> {
         #[cfg(not(target_os = "linux"))]
         return Err(usage_error("scoped-inspect is supported on Linux only"));
     }
-    if !matches!(cmd, "inspect" | "list" | "search" | "scoped-list") {
+    if !matches!(
+        cmd,
+        "inspect" | "list" | "search" | "scoped-list" | "scoped-search"
+    ) {
         return Err(usage_error("unknown command"));
     }
     let path = args.get(1).ok_or_else(|| usage_error("path required"))?;
@@ -251,7 +254,7 @@ fn run(args: Vec<OsString>, w: &mut impl Write) -> Result<u8, (u8, String)> {
         line(w, &inspect(Path::new(path)).map_err(io_error)?).map_err(io_error)?;
         return Ok(0);
     }
-    let scoped_path = if cmd == "scoped-list" {
+    let scoped_path = if matches!(cmd, "scoped-list" | "scoped-search") {
         Some(
             args.get(2)
                 .ok_or_else(|| usage_error("relative directory required"))?,
@@ -259,14 +262,16 @@ fn run(args: Vec<OsString>, w: &mut impl Write) -> Result<u8, (u8, String)> {
     } else {
         None
     };
-    let start = if cmd == "search" || scoped_path.is_some() {
+    let start = if cmd == "scoped-search" {
+        4
+    } else if cmd == "search" || scoped_path.is_some() {
         3
     } else {
         2
     };
-    let query = if cmd == "search" {
+    let query = if matches!(cmd, "search" | "scoped-search") {
         Some(
-            args.get(2)
+            args.get(if cmd == "scoped-search" { 3 } else { 2 })
                 .and_then(|q| q.to_str())
                 .ok_or_else(|| usage_error("UTF-8 query required"))?,
         )
@@ -286,7 +291,7 @@ fn run(args: Vec<OsString>, w: &mut impl Write) -> Result<u8, (u8, String)> {
             continue;
         }
         if !matches!(flag, "--limit" | "--scan-limit" | "--depth")
-            || (flag == "--depth" && cmd != "search")
+            || (flag == "--depth" && !matches!(cmd, "search" | "scoped-search"))
         {
             return Err(usage_error("unknown option"));
         }
@@ -315,15 +320,17 @@ fn run(args: Vec<OsString>, w: &mut impl Write) -> Result<u8, (u8, String)> {
         {
             let root =
                 gc_files_core::scoped::ScopedRoot::open(Path::new(path)).map_err(io_error)?;
-            let r = root
-                .list_relative(Path::new(relative), hidden, limits)
-                .map_err(io_error)?;
+            let r = match query {
+                Some(q) => root.search_relative(Path::new(relative), q, hidden, limits),
+                None => root.list_relative(Path::new(relative), hidden, limits),
+            }
+            .map_err(io_error)?;
             return print_report(w, r).map_err(io_error);
         }
         #[cfg(not(target_os = "linux"))]
         {
             let _ = relative;
-            return Err(usage_error("scoped-list is supported on Linux only"));
+            return Err(usage_error("scoped browsing is supported on Linux only"));
         }
     }
     let r = match query {
