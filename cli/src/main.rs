@@ -8,7 +8,7 @@ use std::{
     process::ExitCode,
 };
 
-const HELP: &str = "gc-files — local developer foundation\n\nUsage:\n  gc-files list <directory> [--hidden] [--limit N] [--scan-limit N]\n  gc-files inspect <path>\n  gc-files search <directory> <query> [--hidden] [--limit N] [--scan-limit N] [--depth N]\n  gc-files scoped-inspect <root> <relative-path> (Linux only)\n  gc-files scoped-list <root> <relative-directory> [--hidden] [--limit N] [--scan-limit N] (Linux only)\n  gc-files scoped-search <root> <relative-directory> <query> [--hidden] [--limit N] [--scan-limit N] [--depth N] (Linux only)\n  gc-files copy-plan <root> <source-relative> <new-name> (Linux only; read-only)\n  gc-files copy-new <root> <source-relative> <new-name> --apply (Linux only)\n  gc-files copy-journaled <journal> <id> <root> <source-relative> <new-name> --apply (Linux only)\n  gc-files journal-status <journal> <id> (Linux only)\n  gc-files journal-list <journal> [--limit N] [--scan-limit N] (Linux only; read-only)\n  gc-files --help | --version\n\nExit: 0 success, 1 IO error, 2 invalid arguments, 3 incomplete results, 4 publication/durability or receipt unconfirmed, 5 destination occupied.\nPaths printed in escaped debug form; not a machine-readable API.\n";
+const HELP: &str = "gc-files — local developer foundation\n\nUsage:\n  gc-files list <directory> [--hidden] [--limit N] [--scan-limit N]\n  gc-files inspect <path>\n  gc-files search <directory> <query> [--hidden] [--limit N] [--scan-limit N] [--depth N]\n  gc-files provider-capabilities <root> [--require CAPABILITY]... (Linux only)\n  gc-files scoped-inspect <root> <relative-path> (Linux only)\n  gc-files scoped-list <root> <relative-directory> [--hidden] [--limit N] [--scan-limit N] (Linux only)\n  gc-files scoped-search <root> <relative-directory> <query> [--hidden] [--limit N] [--scan-limit N] [--depth N] (Linux only)\n  gc-files copy-plan <root> <source-relative> <new-name> (Linux only; read-only)\n  gc-files copy-new <root> <source-relative> <new-name> --apply (Linux only)\n  gc-files copy-journaled <journal> <id> <root> <source-relative> <new-name> --apply (Linux only)\n  gc-files journal-status <journal> <id> (Linux only)\n  gc-files journal-list <journal> [--limit N] [--scan-limit N] (Linux only; read-only)\n  gc-files --help | --version\n\nExit: 0 success, 1 IO error, 2 invalid arguments, 3 incomplete results, 4 publication/durability or receipt unconfirmed, 5 destination occupied, 6 required provider capability unavailable.\nPaths printed in escaped debug form; not a machine-readable API.\n";
 
 fn line(w: &mut impl Write, e: &Entry) -> io::Result<()> {
     writeln!(
@@ -59,6 +59,69 @@ fn run(args: Vec<OsString>, w: &mut impl Write) -> Result<u8, (u8, String)> {
             write!(w, "{HELP}").map_err(io_error)?;
         }
         return Ok(0);
+    }
+    if cmd == "provider-capabilities" {
+        use gc_files_core::provider::Capability;
+        let path = args
+            .get(1)
+            .ok_or_else(|| usage_error("provider root required"))?;
+        let mut required = Vec::new();
+        let mut pairs = args[2..].chunks_exact(2);
+        for pair in &mut pairs {
+            if pair[0] != "--require" {
+                return Err(usage_error("expected --require CAPABILITY"));
+            }
+            required.push(
+                pair[1]
+                    .to_str()
+                    .and_then(|s| s.parse::<Capability>().ok())
+                    .ok_or_else(|| usage_error("unknown provider capability"))?,
+            );
+            if required.len() > Capability::ALL.len() {
+                return Err(usage_error("too many capability requirements"));
+            }
+        }
+        if !pairs.remainder().is_empty() {
+            return Err(usage_error("missing capability requirement"));
+        }
+        #[cfg(target_os = "linux")]
+        {
+            use gc_files_core::provider::{LocalProvider, ReadProvider};
+            let provider = LocalProvider::open(Path::new(path)).map_err(io_error)?;
+            let capabilities = provider.capabilities();
+            let result = capabilities.negotiate(&required);
+            writeln!(
+                w,
+                "provider={} contract=1 authorization=false",
+                provider.kind()
+            )
+            .map_err(io_error)?;
+            for capability in Capability::ALL {
+                writeln!(
+                    w,
+                    "{}={}",
+                    capability.name(),
+                    if capabilities.supports(capability) {
+                        "supported"
+                    } else {
+                        "unsupported"
+                    }
+                )
+                .map_err(io_error)?;
+            }
+            for capability in &result.missing {
+                writeln!(w, "missing={}", capability.name()).map_err(io_error)?;
+            }
+            writeln!(w, "# requirements_satisfied={}", result.satisfied()).map_err(io_error)?;
+            return Ok(if result.satisfied() { 0 } else { 6 });
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (path, required);
+            return Err(usage_error(
+                "local scoped provider is supported on Linux only",
+            ));
+        }
     }
     if cmd == "journal-list" {
         let path = args
@@ -229,11 +292,9 @@ fn run(args: Vec<OsString>, w: &mut impl Write) -> Result<u8, (u8, String)> {
         }
         #[cfg(target_os = "linux")]
         {
-            let root =
-                gc_files_core::scoped::ScopedRoot::open(Path::new(&args[1])).map_err(io_error)?;
-            let entry = root
-                .inspect_relative(Path::new(&args[2]))
-                .map_err(io_error)?;
+            use gc_files_core::provider::{LocalProvider, ReadProvider};
+            let root = LocalProvider::open(Path::new(&args[1])).map_err(io_error)?;
+            let entry = root.inspect(Path::new(&args[2])).map_err(io_error)?;
             line(w, &entry).map_err(io_error)?;
             return Ok(0);
         }
@@ -318,11 +379,11 @@ fn run(args: Vec<OsString>, w: &mut impl Write) -> Result<u8, (u8, String)> {
     if let Some(relative) = scoped_path {
         #[cfg(target_os = "linux")]
         {
-            let root =
-                gc_files_core::scoped::ScopedRoot::open(Path::new(path)).map_err(io_error)?;
+            use gc_files_core::provider::{LocalProvider, ReadProvider};
+            let root = LocalProvider::open(Path::new(path)).map_err(io_error)?;
             let r = match query {
-                Some(q) => root.search_relative(Path::new(relative), q, hidden, limits),
-                None => root.list_relative(Path::new(relative), hidden, limits),
+                Some(q) => root.search(Path::new(relative), q, hidden, limits),
+                None => root.list(Path::new(relative), hidden, limits),
             }
             .map_err(io_error)?;
             return print_report(w, r).map_err(io_error);

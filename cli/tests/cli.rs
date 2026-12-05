@@ -318,3 +318,36 @@ fn scoped_search_cli_reports_partial_results_and_relative_names() {
     assert_eq!(run(&["alias", "report"]).status.code(), Some(1));
     fs::remove_dir_all(&p).unwrap();
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn provider_capabilities_reject_unsupported_and_unknown_requirements() {
+    let p = std::env::temp_dir().join(format!("gc-files-provider-cli-{}", std::process::id()));
+    fs::create_dir(&p).unwrap();
+    let bin = env!("CARGO_BIN_EXE_gc-files");
+    let run = |args: &[&str]| {
+        Command::new(bin)
+            .arg("provider-capabilities")
+            .arg(&p)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let result = run(&["--require", "list", "--require", "filename-search"]);
+    assert!(result.status.success());
+    let stdout = String::from_utf8(result.stdout).unwrap();
+    assert!(stdout.contains("authorization=false"));
+    assert!(stdout.contains("read-content=unsupported"));
+    assert!(stdout.contains("requirements_satisfied=true"));
+    assert!(!stdout.contains(p.to_str().unwrap()));
+    let result = run(&["--require", "delete", "--require", "atomic-rename"]);
+    assert_eq!(result.status.code(), Some(6));
+    let stdout = String::from_utf8(result.stdout).unwrap();
+    assert!(stdout.contains("missing=delete") && stdout.contains("missing=atomic-rename"));
+    assert!(stdout.contains("requirements_satisfied=false"));
+    assert_eq!(run(&["--require", "bogus"]).status.code(), Some(2));
+    assert_eq!(run(&["--require"]).status.code(), Some(2));
+    assert_eq!(run(&["--apply", "list"]).status.code(), Some(2));
+    assert_eq!(fs::read_dir(&p).unwrap().count(), 0);
+    fs::remove_dir_all(&p).unwrap();
+}
