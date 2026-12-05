@@ -39,3 +39,7 @@ jobs:
           python3 native/test-helper.py target/debug/examples/native_preview
           python3 native/generate-assets.py
           git diff --exit-code -- native/GcTokens.qml native/icons
+      - name: Native local session protocol
+        run: |
+          cargo +1.85.0 build -p gc-files-core --example native_session --locked --offline
+          python3 native/test-session.py target/debug/examples/native_session

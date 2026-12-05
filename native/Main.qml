@@ -2,6 +2,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Dialogs
 
 ApplicationWindow {
     id: win
@@ -14,6 +15,11 @@ ApplicationWindow {
     property bool dark: false
     GcTokens { id: tokens; dark: win.dark }
     color: tokens.canvas
+    FolderDialog {
+        id: chooser
+        title: "Choose a folder for read-only access"
+        onAccepted: { query.text=""; browser.prepareFolder(selectedFolder) }
+    }
     component Action: Button {
         id: control
         implicitHeight: tokens.control
@@ -42,7 +48,7 @@ ApplicationWindow {
                     LabelText { text: "My files. My devices. My control."; color: tokens.soft }
                 }
                 Item { Layout.fillWidth: true }
-                LabelText { text: "Native preview · synthetic files"; color: tokens.soft; visible: win.width > 850 }
+                LabelText { text: browser.sessionState==="sample" ? "Native preview · sample files" : "Native preview · local access"; color: tokens.soft; visible: win.width > 850 }
                 Action { text: win.dark ? "Light" : "Dark"; Accessible.name: "Switch appearance"; onClicked: win.dark = !win.dark }
             }
         }
@@ -56,27 +62,43 @@ ApplicationWindow {
                     color: tokens.canvas; radius: tokens.radiusSm
                     ColumnLayout {
                         anchors.fill: parent; anchors.margins: tokens.space2; spacing: tokens.space2
-                        LabelText { text: "PLACES"; color: tokens.soft; font.bold: true }
-                        Action { text: "Home"; Layout.fillWidth: true; enabled: !browser.busy; onClicked: { query.text=""; browser.home() } }
+                        LabelText { text: "STORAGE"; color: tokens.soft; font.bold: true }
+                        Action { text: "Choose folder"; Layout.fillWidth: true; enabled: !browser.busy && (browser.sessionState==="sample"||browser.sessionState==="closed"); onClicked: chooser.open() }
+                        Action { text: "Sample files"; Layout.fillWidth: true; visible: browser.sessionState==="closed"; onClicked: { query.text=""; browser.sampleMode() } }
+                        Action { text: "Close access"; Layout.fillWidth: true; visible: browser.sessionState!=="sample"&&browser.sessionState!=="closed"; onClicked: { query.text=""; browser.revokeFolder() } }
+                        Action { text: "Home"; Layout.fillWidth: true; enabled: !browser.busy&&(browser.sessionState==="sample"||browser.sessionState==="active"); onClicked: { query.text=""; browser.home() } }
                         Repeater {
-                            model: ["Documents","Pictures","Downloads","Projects","Empty"]
+                            model: browser.sessionState==="sample" ? ["Documents","Pictures","Downloads","Projects","Empty"] : []
                             delegate: Action {
                                 required property string modelData
                                 text: modelData; Layout.fillWidth: true; enabled: !browser.busy
                                 onClicked: { query.text=""; browser.place(modelData) }
                             }
                         }
-                        LabelText { text: "Sample storage"; color: tokens.brand; font.bold: true; Layout.fillWidth: true; wrapMode: Text.WordWrap }
-                        LabelText { text: "Read-only\nDisconnected"; color: tokens.soft; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+                        LabelText { text: browser.sessionState==="sample" ? "Sample storage" : "Local folder"; color: tokens.brand; font.bold: true; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+                        LabelText { text: browser.sessionState==="active" ? "Read-only\n30-minute session" : "Read-only\nDisconnected"; color: tokens.soft; Layout.fillWidth: true; wrapMode: Text.WordWrap }
                         Item { Layout.fillHeight: true }
-                        LabelText { text: "No family data"; color: tokens.soft; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+                        LabelText { text: browser.sessionState==="active" ? "Close access anytime" : "No folder access"; color: tokens.soft; Layout.fillWidth: true; wrapMode: Text.WordWrap }
                     }
                 }
                 ColumnLayout {
                     Layout.fillWidth: true; Layout.fillHeight: true; spacing: tokens.space2
                     LabelText { text: browser.location; font.pixelSize: tokens.section; font.bold: true; Layout.fillWidth: true; elide: Text.ElideMiddle }
+                    LabelText { visible: browser.sessionState==="active"; text: browser.chosenFolder; color: tokens.brand; Layout.fillWidth: true; wrapMode: Text.WrapAnywhere }
+                    ColumnLayout {
+                        visible: browser.sessionState==="prepared" || browser.sessionState==="preparing" || browser.sessionState==="approving"
+                        Layout.fillWidth: true
+                        LabelText { text: "Allow read-only access to this folder?"; font.bold: true; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+                        LabelText { text: browser.chosenFolder; Layout.fillWidth: true; wrapMode: Text.WrapAnywhere }
+                        LabelText { text: "List, inspect and search filenames for up to 30 minutes. Hidden entries are excluded. No content reading, changes, sharing or saved permission."; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+                        RowLayout {
+                            Action { text: "Cancel"; onClicked: browser.revokeFolder() }
+                            Action { text: "Allow read-only"; enabled: browser.sessionState==="prepared"; onClicked: browser.approveFolder() }
+                        }
+                    }
                     RowLayout {
                         Layout.fillWidth: true
+                        visible: browser.sessionState==="sample" || browser.sessionState==="active"
                         Action { text: "Back"; enabled: browser.canBack&&!browser.busy; onClicked: {query.text="";browser.back()} }
                         Action { text: "Next"; enabled: browser.canForward&&!browser.busy; onClicked: {query.text="";browser.forward()} }
                         Action { text: "Up"; enabled: browser.canUp&&!browser.busy; onClicked: {query.text="";browser.up()} }
@@ -85,6 +107,7 @@ ApplicationWindow {
                     }
                     RowLayout {
                         Layout.fillWidth: true
+                        visible: browser.sessionState==="sample" || browser.sessionState==="active"
                         TextField {
                             id: query
                             Layout.fillWidth: true; implicitHeight: tokens.control; maximumLength: 1024
@@ -127,7 +150,7 @@ ApplicationWindow {
                             }
                         }
                     }
-                    LabelText { text: "Fictional metadata · local Rust discovery core"; color: tokens.soft; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+                    LabelText { text: browser.sessionState==="sample" ? "Fictional metadata · local Rust discovery core" : browser.sessionState==="active" ? "Read-only selected folder · no content access" : "No local folder permission"; color: tokens.soft; Layout.fillWidth: true; wrapMode: Text.WordWrap }
                 }
                 Rectangle {
                     visible: Object.keys(browser.details).length>0
