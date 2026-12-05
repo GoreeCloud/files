@@ -51,7 +51,7 @@ fn relative(path: &Path) -> io::Result<()> {
 }
 
 // Canonical root-relative spelling; "." alone denotes the selected root.
-fn browse_path(path: &Path) -> io::Result<()> {
+pub(crate) fn browse_path(path: &Path) -> io::Result<()> {
     let raw = path.as_os_str().as_bytes();
     if raw == b"." {
         return Ok(());

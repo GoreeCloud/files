@@ -5,3 +5,5 @@ This developer foundation is not a production service. Run only as the ordinary 
 The scoped copy prototype is restricted to explicit local roots and new names; see docs/SCOPED-COPY.md for hard-link, concurrent modification, kernel/filesystem and crash-recovery limitations. Never expose as a remote endpoint.
 
 The optional local journal stores hex-encoded path bytes (not encryption) in a private 0700 directory with 0600 records. Never use it as shared remote state or automatically replay interrupted intents. See docs/OPERATION-JOURNAL.md.
+
+The in-process access registry is a policy foundation for trusted host administration and authenticated-principal dispatch, not authentication or a transport. Never expose registry administration or the existing CLI to remote callers; see docs/ACCESS.md.
