@@ -47,6 +47,7 @@ macro_rules! id_type {
 id_type!(PrincipalId);
 id_type!(ProviderId);
 id_type!(GrantId);
+id_type!(SessionId);
 
 /// Trusted administrator's input, never accepted from an untrusted request.
 pub struct GrantSpec {
@@ -83,7 +84,7 @@ pub enum Operation<'a> {
 }
 
 impl Operation<'_> {
-    fn capability(&self) -> Capability {
+    pub(crate) fn capability(&self) -> Capability {
         match self {
             Self::Inspect { .. } => Capability::Inspect,
             Self::List { .. } => Capability::List,

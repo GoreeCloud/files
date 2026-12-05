@@ -9,3 +9,5 @@ The optional local journal stores hex-encoded path bytes (not encryption) in a p
 The in-process access registry is a policy foundation for trusted host administration and authenticated-principal dispatch, not authentication or a transport. Never expose registry administration or the existing CLI to remote callers; see docs/ACCESS.md.
 
 The bounded JSON gateway contract is not a remote service. An authenticated caller and independent transport controls are required before exposure; see docs/GATEWAY-CONTRACT.md.
+
+The reader harness requires a trusted verifier and does not authenticate by itself. Never bind it to a live listener or trust user-controlled session labels. See docs/TRANSPORT-BOUNDARY.md.
