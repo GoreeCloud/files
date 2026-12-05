@@ -42,6 +42,9 @@ class Browser final : public QObject {
     Q_PROPERTY(QString selectionSummary READ selectionSummary NOTIFY selectionChanged)
     Q_PROPERTY(QString sortMode READ sortMode NOTIFY changed)
     Q_PROPERTY(int cursorIndex READ cursorIndex NOTIFY selectionChanged)
+    Q_PROPERTY(QStringList tabTitles READ tabTitles NOTIFY changed)
+    Q_PROPERTY(int activeTab READ activeTab NOTIFY changed)
+    Q_PROPERTY(int tabCount READ tabCount NOTIFY changed)
 public:
     explicit Browser(QObject *parent=nullptr):QObject(parent) {
         process.setProgram(QCoreApplication::applicationDirPath()+"/native_preview");
@@ -109,6 +112,33 @@ public:
         return QString::number(count)+" selected · "+total+" B known"+(unknown?" · "+QString::number(unknown)+" unknown sizes":"");
     }
     int cursorIndex()const{return indexOf(cursorId);}
+    int activeTab()const{return tabIndex;}
+    int tabCount()const{return tabs.size();}
+    QStringList tabTitles()const{
+        QStringList result;
+        for(int i=0;i<tabs.size();++i){
+            const auto path=i==tabIndex?current:tabs.at(i).path;
+            result.append(path=="2e"?(state=="active"?"Selected folder":state=="sample"?"Home":"No folder"):display(path).section('/',-1));
+        }
+        return result;
+    }
+    Q_INVOKABLE void newTab(){
+        if(!canChangeTab()||tabs.size()>=8)return;
+        saveTab();
+        tabs.append(Tab{current,QStringList{current},0,ordering});
+        tabIndex=tabs.size()-1;
+        loadTab();
+    }
+    Q_INVOKABLE void switchTab(int index){
+        if(!canChangeTab()||index<0||index>=tabs.size()||index==tabIndex)return;
+        saveTab();tabIndex=index;loadTab();
+    }
+    Q_INVOKABLE void closeTab(){
+        if(!canChangeTab()||tabs.size()<=1)return;
+        tabs.removeAt(tabIndex);
+        tabIndex=std::min(tabIndex,int(tabs.size())-1);
+        loadTab();
+    }
     Q_INVOKABLE void stepCursor(int delta,bool extend){
         if(!canSelect()||rows.isEmpty()||delta==0||delta>64||delta< -64)return;
         const int old=cursorIndex();
@@ -180,10 +210,27 @@ signals:
     void changed();
     void finished();
     void selectionChanged();
+    void tabChanged();
 private:
     QProcess process,local; QTimer timer,localDeadline,consentDeadline,expiry; QByteArray output,request,localBuffer,folderBytes;
     QElapsedTimer approvalClock;
     QString state="sample",folderLabel,label,ordering="name";
+    struct Tab {QString path="2e";QStringList history{"2e"};qsizetype cursor=0;QString order="name";};
+    QList<Tab> tabs{Tab{}};
+    int tabIndex=0;
+    bool canChangeTab(){
+        if(!canSelect())return false;
+        if(state=="active"&&(!approvalClock.isValid()||approvalClock.elapsed()>=30*60*1000)){closeLocal("Folder access expired");return false;}
+        return true;
+    }
+    void saveTab(){tabs[tabIndex]=Tab{current,history,cursor,ordering};}
+    void loadTab(){
+        const auto tab=tabs.at(tabIndex);
+        current=tab.path;history=tab.history;cursor=tab.cursor;ordering=tab.order;
+        rows.clear();info.clear();resetSelection();
+        emit tabChanged();
+        list();
+    }
     QSet<QString> checked;
     QString cursorId,anchorId;
     QString idAt(int i)const{return i>=0&&i<rows.size()?rows[i].toMap().value("id").toString():QString{};}
@@ -224,7 +271,10 @@ private:
             return cmp==0?x.value("id").toString()<y.value("id").toString():cmp<0;
         });
     }
-    void clearNavigation(){rows.clear();resetSelection();info.clear();current="2e";history=QStringList{"2e"};cursor=0;output.clear();request.clear();}
+    void clearNavigation(){
+        rows.clear();info.clear();current="2e";history=QStringList{"2e"};cursor=0;ordering="name";
+        tabs=QList<Tab>{Tab{}};tabIndex=0;resetSelection();output.clear();request.clear();emit tabChanged();
+    }
     void closeLocal(const QString &reason){
         state="closed";running=false;localDeadline.stop();consentDeadline.stop();expiry.stop();
         clearNavigation();localBuffer.clear();folderBytes.clear();folderLabel.clear();label.clear();
@@ -293,7 +343,7 @@ private:
         auto name=display(id);
         return {{"id",id},{"name",name.section('/',-1)},{"path",name},{"kind",kind},{"size",bytes}};
     }
-    void navigate(const QString &next){if(running||!validPath(next))return;if(next!=current){history=history.mid(0,cursor+1);history.append(next);if(history.size()>128)history.removeFirst();cursor=history.size()-1;current=next;}list();}
+    void navigate(const QString &next){if(!canSelect()||!validPath(next))return;if(next!=current){history=history.mid(0,cursor+1);history.append(next);if(history.size()>128)history.removeFirst();cursor=history.size()-1;current=next;}list();}
     void list(){send("list",current);}
     void send(const QString &op,const QString &path,const QString &query={}){
         if(running||!validPath(path)||(state!="sample"&&state!="active"))return;
@@ -348,7 +398,8 @@ int main(int argc,char **argv){
     const auto args=app.arguments();bool gridSmoke=args.size()==3&&args[1]=="--grid-smoke";bool smoke=args.size()==3&&(args[1]=="--smoke"||gridSmoke);
     bool sessionSmoke=args.size()==3&&args[1]=="--session-smoke";
     bool keySmoke=args.size()==3&&args[1]=="--keyboard-smoke";
-    if(args.size()!=1&&!smoke&&!sessionSmoke&&!keySmoke)return 2;
+    bool tabSmoke=args.size()==3&&args[1]=="--tabs-smoke";
+    if(args.size()!=1&&!smoke&&!sessionSmoke&&!keySmoke&&!tabSmoke)return 2;
     Browser browser; QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("browser",&browser);
     engine.load(QUrl("qrc:/Main.qml"));
@@ -450,6 +501,65 @@ int main(int argc,char **argv){
         });
         QTimer::singleShot(20000,&app,[&]{app.exit(1);});
     }
+    if(tabSmoke){
+        auto phase=std::make_shared<int>(0);
+        QObject::connect(&browser,&Browser::finished,&app,[&,phase]{
+            bool ok=false;
+            auto next=[&](auto action){QTimer::singleShot(0,&app,action);};
+            switch((*phase)++){
+            case 0:
+                ok=browser.tabCount()==1&&browser.location()=="Home"&&browser.entries().size()==10;
+                if(ok)next([&]{browser.place("Documents");});
+                break;
+            case 1:
+                ok=browser.location()=="Documents"&&browser.canBack();
+                if(ok)next([&]{browser.selectShown();browser.sort("type");browser.newTab();});
+                break;
+            case 2:
+                ok=browser.tabCount()==2&&browser.activeTab()==1&&browser.location()=="Documents"&&!browser.canBack()&&browser.selectedIds().isEmpty()&&browser.sortMode()=="type";
+                if(ok)next([&]{browser.place("Pictures");});
+                break;
+            case 3:
+                ok=browser.location()=="Pictures"&&browser.canBack()&&browser.tabTitles()==QStringList{"Documents","Pictures"};
+                if(ok)next([&]{browser.sort("size");browser.switchTab(0);});
+                break;
+            case 4:
+                ok=browser.location()=="Documents"&&browser.canBack()&&browser.sortMode()=="type"&&browser.selectedIds().isEmpty();
+                if(ok)next([&]{browser.back();});
+                break;
+            case 5:
+                ok=browser.location()=="Home"&&browser.canForward()&&browser.tabTitles()==QStringList{"Home","Pictures"};
+                if(ok)next([&]{browser.switchTab(1);});
+                break;
+            case 6:
+                ok=browser.location()=="Pictures"&&browser.canBack()&&browser.sortMode()=="size"&&browser.tabCount()==2;
+                if(ok)next([&]{browser.closeTab();});
+                break;
+            case 7:
+                ok=browser.location()=="Home"&&browser.canForward()&&browser.tabCount()==1&&browser.activeTab()==0;
+                if(ok)next([&]{browser.closeTab();browser.switchTab(-1);browser.switchTab(99);browser.newTab();browser.switchTab(0);});
+                break;
+            default:
+                ok=browser.tabCount()==2&&browser.activeTab()==1&&browser.location()=="Home"&&!browser.canBack()&&!browser.canForward();
+                if(*phase<=14){
+                    ok=browser.tabCount()==*phase-7&&browser.activeTab()==browser.tabCount()-1&&browser.location()=="Home";
+                    if(ok)next([&]{browser.newTab();});
+                }else if(ok||browser.tabCount()==8){
+                    ok=browser.tabCount()==8&&browser.activeTab()==7;
+                    browser.newTab();ok=ok&&browser.tabCount()==8&&!browser.busy();
+                    if(ok)QTimer::singleShot(100,&app,[&]{
+                        auto image=window->grabWindow();
+                        if(image.isNull()||!image.save(args[2])){app.exit(1);return;}
+                        qInfo()<<"PASS tabs independent history, ordering, selection clearing, busy refusal and close lifecycle";
+                        app.exit(0);
+                    });
+                }
+                break;
+            }
+            if(!ok){qCritical()<<"Tab smoke failed at phase"<<*phase;app.exit(1);}
+        });
+        QTimer::singleShot(20000,&app,[&]{app.exit(1);});
+    }
     std::unique_ptr<QTemporaryDir> fixture;
     if(sessionSmoke){
         fixture=std::make_unique<QTemporaryDir>();
@@ -459,6 +569,8 @@ int main(int argc,char **argv){
         QObject::connect(&browser,&Browser::changed,&app,[&,phase]{
             if(*phase==0&&browser.sessionState()=="prepared"){
                 if(!browser.entries().isEmpty()){app.exit(1);return;}
+                browser.newTab();browser.switchTab(0);
+                if(browser.tabCount()!=1||browser.sessionState()!="prepared"){app.exit(1);return;}
                 *phase=1;QTimer::singleShot(0,&app,[&]{browser.approveFolder();});
             }else if(*phase==1&&browser.sessionState()=="active"&&!browser.busy()){
                 if(browser.entries().size()!=1||browser.entries().first().toMap().value("name")!="local-fixture.txt"){app.exit(1);return;}
@@ -466,10 +578,13 @@ int main(int argc,char **argv){
                 *phase=2;QTimer::singleShot(0,&app,[&]{browser.inspect(0);});
             }else if(*phase==2&&!browser.busy()&&browser.details().value("size")=="7 B"){
                 *phase=3;
+                QTimer::singleShot(0,&app,[&]{browser.newTab();});
+            }else if(*phase==3&&!browser.busy()&&browser.tabCount()==2){
+                *phase=4;
                 QTimer::singleShot(200,&app,[&]{
                     auto image=window->grabWindow();if(image.isNull()||!image.save(args[2])){app.exit(1);return;}
                     browser.revokeFolder();
-                    if(browser.sessionState()!="closed"||!browser.entries().isEmpty()||!browser.details().isEmpty()||!browser.selectedIds().isEmpty()||browser.cursorIndex()!=-1){app.exit(1);return;}
+                    if(browser.sessionState()!="closed"||!browser.entries().isEmpty()||!browser.details().isEmpty()||!browser.selectedIds().isEmpty()||browser.cursorIndex()!=-1||browser.tabCount()!=1||browser.activeTab()!=0||browser.tabTitles()!=QStringList{"No folder"}){app.exit(1);return;}
                     qInfo()<<"PASS native prepared/approved discovery and revocation clears metadata";app.exit(0);
                 });
             }
