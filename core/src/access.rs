@@ -157,6 +157,13 @@ pub struct Registry {
 }
 
 impl Registry {
+    pub(crate) fn provider_identity(&self, id: &ProviderId) -> Result<(u64, u64), PolicyError> {
+        self.providers
+            .get(id)
+            .ok_or(PolicyError::Denied)?
+            .identity()
+            .map_err(|_| PolicyError::Unavailable)
+    }
     pub fn register(&mut self, id: ProviderId, root: &Path) -> Result<(), PolicyError> {
         if self.providers.contains_key(&id) {
             return Err(PolicyError::Conflict);

@@ -28,7 +28,7 @@ ApplicationWindow {
         anchors.margins: tokens.space4
         spacing: tokens.space3
         Rectangle {
-            Layout.fillWidth: true; Layout.preferredHeight: 76
+            Layout.fillWidth: true; Layout.preferredHeight: 88
             color: tokens.surface; radius: tokens.radiusMd
             RowLayout {
                 anchors.fill: parent; anchors.margins: tokens.space3
@@ -39,6 +39,7 @@ ApplicationWindow {
                     spacing: 0
                     LabelText { text: "GOREECLOUD"; color: tokens.brand; font.bold: true }
                     LabelText { text: "Files"; font.pixelSize: tokens.section; font.bold: true }
+                    LabelText { text: "My files. My devices. My control."; color: tokens.soft }
                 }
                 Item { Layout.fillWidth: true }
                 LabelText { text: "Native preview · synthetic files"; color: tokens.soft; visible: win.width > 850 }

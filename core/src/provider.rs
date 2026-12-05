@@ -151,6 +151,9 @@ pub struct LocalProvider {
 
 #[cfg(target_os = "linux")]
 impl LocalProvider {
+    pub(crate) fn identity(&self) -> io::Result<(u64, u64)> {
+        self.root.identity()
+    }
     pub fn open(path: &Path) -> io::Result<Self> {
         Ok(Self {
             root: crate::scoped::ScopedRoot::open(path)?,

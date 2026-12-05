@@ -7,6 +7,8 @@ pub mod access;
 pub mod gateway;
 #[cfg(target_os = "linux")]
 pub mod journal;
+#[cfg(target_os = "linux")]
+pub mod local_session;
 pub mod provider;
 #[cfg(target_os = "linux")]
 pub mod scoped;

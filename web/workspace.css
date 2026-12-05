@@ -136,3 +136,5 @@ bdi { unicode-bidi:isolate; }
 .listing[data-view="grid"] .file-row.checked .size { color:var(--gc-on-brand-container); }
 @media(max-width:700px) { .listing[data-view="grid"] #entries { grid-template-columns:repeat(auto-fill,minmax(min(100%,128px),1fr)); } }
 @media(forced-colors:active) { .view-switch [aria-pressed="true"] { outline:2px solid Highlight; outline-offset:-2px; } .file-row.inspected .inspect-trigger { outline:2px solid currentColor; } }
+
+.tagline { display:block; font-size:var(--gc-type-label); color:var(--gc-text-soft); }
