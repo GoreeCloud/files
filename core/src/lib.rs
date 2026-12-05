@@ -4,6 +4,8 @@
 #[cfg(target_os = "linux")]
 pub mod access;
 #[cfg(target_os = "linux")]
+pub mod gateway;
+#[cfg(target_os = "linux")]
 pub mod journal;
 pub mod provider;
 #[cfg(target_os = "linux")]

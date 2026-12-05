@@ -25,6 +25,8 @@ Opt-in [private operation journal](docs/OPERATION-JOURNAL.md): `copy-journaled` 
 
 File Connect development foundation: the local Linux read-only provider and explicit capability negotiation are available through gc-files provider-capabilities ROOT. See [provider contract](docs/PROVIDERS.md). No remote provider or authenticated transport is implemented. The Linux in-process grant registry enforces explicit read-only request policy for a trusted dispatch caller; see [access contract](docs/ACCESS.md).
 
+The in-process bounded [gateway JSON discovery contract](docs/GATEWAY-CONTRACT.md) reuses the grant registry; no authentication or listener is implemented.
+
 Planned: Qt Quick Linux application, mobile/native clients, scoped web gateway, professional file operations, previews, storage providers and ecosystem integration.
 
 ## License
