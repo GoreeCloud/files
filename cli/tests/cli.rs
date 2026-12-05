@@ -228,3 +228,59 @@ fn scoped_browse_cli_is_relative_and_reports_partial_results() {
     assert!(String::from_utf8(stat.stdout).unwrap().contains("File\t7"));
     fs::remove_dir_all(&p).unwrap();
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn journal_list_is_bounded_private_and_read_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = std::env::temp_dir().join(format!("gc-files-inventory-cli-{}", std::process::id()));
+    fs::create_dir(&p).unwrap();
+    let root = p.join("root");
+    let log = p.join("journal");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&log).unwrap();
+    fs::set_permissions(&log, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(root.join("private-filename"), b"fixture").unwrap();
+    let bin = env!("CARGO_BIN_EXE_gc-files");
+    let list = |flags: &[&str]| {
+        Command::new(bin)
+            .arg("journal-list")
+            .arg(&log)
+            .args(flags)
+            .output()
+            .unwrap()
+    };
+    assert!(list(&[]).status.success());
+    let copy = Command::new(bin)
+        .arg("copy-journaled")
+        .arg(&log)
+        .arg("op-1")
+        .arg(&root)
+        .args(["private-filename", "copied", "--apply"])
+        .output()
+        .unwrap();
+    assert!(copy.status.success());
+    let out = list(&[]);
+    assert!(out.status.success());
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.contains("op-1\\tPublished { bytes: 7 }"));
+    assert!(!stdout.contains("private-filename") && !stdout.contains("copied"));
+    assert_eq!(list(&["--scan-limit", "1"]).status.code(), Some(3));
+    assert_eq!(list(&["--limit", "0"]).status.code(), Some(2));
+    assert_eq!(list(&["--apply"]).status.code(), Some(2));
+    let outcome = log.join("op-1.outcome");
+    fs::rename(&outcome, p.join("saved-outcome")).unwrap();
+    let pending = list(&[]);
+    assert_eq!(pending.status.code(), Some(4));
+    assert!(String::from_utf8(pending.stdout)
+        .unwrap()
+        .contains("InterruptedOrInProgress"));
+    fs::write(log.join("unknown-private-name"), b"unrelated").unwrap();
+    let unknown = list(&[]);
+    assert_eq!(unknown.status.code(), Some(3));
+    let stdout = String::from_utf8(unknown.stdout).unwrap();
+    assert!(stdout.contains("unrecognized_entries=1") && !stdout.contains("unknown-private-name"));
+    assert!(!outcome.exists());
+    assert_eq!(fs::read(root.join("copied")).unwrap(), b"fixture");
+    fs::remove_dir_all(&p).unwrap();
+}
