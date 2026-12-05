@@ -9,3 +9,5 @@ The v1 read-only provider interface now delegates scoped discovery to one explic
 The local Linux in-process grant registry now binds trusted principal/provider/grant labels, scopes discovery requests and enforces expiry, revocation, hidden policy and per-request limits. No authentication, transport or remote authorization qualification. See ACCESS.md.
 
 The development gateway JSON boundary decodes strict bounded requests and serializes authorized metadata responses in-process; see GATEWAY-CONTRACT.md. Transport, authentication and service lifecycle remain unimplemented.
+
+The isolated gateway reader requires a bounded framed body and trusted current session/target checks before discovery and after encoding; see TRANSPORT-BOUNDARY.md. No actual network or identity provider integration.

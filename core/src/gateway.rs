@@ -4,7 +4,9 @@
 use crate::{
     access::{
         GrantId, Operation, PolicyError, PrincipalId, ProviderId, Registry, Request, Response,
+        SessionId,
     },
+    provider::Capability,
     scoped::browse_path,
     Entry, Kind, Limits,
 };
@@ -14,6 +16,7 @@ use std::{
     collections::BTreeMap,
     ffi::OsString,
     fmt,
+    io::Read,
     os::unix::ffi::{OsStrExt, OsStringExt},
     path::{Path, PathBuf},
 };
@@ -325,6 +328,112 @@ pub fn dispatch(registry: &Registry, principal: &PrincipalId, input: &[u8]) -> V
     }
 }
 
+/// The trusted verifier must independently establish current authentication and
+/// exact Files target permission. This is an application contract, not a token.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SessionBinding {
+    principal: PrincipalId,
+    session: SessionId,
+}
+
+impl SessionBinding {
+    /// Construct only from a trusted verifier's authenticated result.
+    pub fn new(principal: PrincipalId, session: SessionId) -> Self {
+        Self { principal, session }
+    }
+}
+
+/// Minimized authorization target; deliberately excludes path and search text.
+pub struct DiscoveryTarget<'a> {
+    pub provider: &'a ProviderId,
+    pub grant: &'a GrantId,
+    pub capability: Capability,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VerificationError {
+    Denied,
+    Unavailable,
+}
+
+enum ReadError {
+    TooLarge,
+    Unavailable,
+}
+
+/// Read one already framed, EOF-delimited body. Never buffer more than the
+/// protocol cap plus one sentinel byte; do not retry read failures indefinitely.
+/// The caller owns actual framing, deadlines and connection lifecycle.
+fn read_body(reader: &mut impl Read) -> Result<Vec<u8>, ReadError> {
+    let mut body = Vec::with_capacity(MAX_REQUEST_BYTES);
+    let mut chunk = [0u8; 1024];
+    loop {
+        let remaining = MAX_REQUEST_BYTES + 1 - body.len();
+        let window = remaining.min(chunk.len());
+        let n = reader
+            .read(&mut chunk[..window])
+            .map_err(|_| ReadError::Unavailable)?;
+        if n == 0 {
+            return Ok(body);
+        }
+        if n > window {
+            return Err(ReadError::Unavailable);
+        }
+        if n > MAX_REQUEST_BYTES - body.len() {
+            return Err(ReadError::TooLarge);
+        }
+        body.extend_from_slice(&chunk[..n]);
+    }
+}
+
+/// Transport-neutral development harness. The verifier is supplied exclusively
+/// by trusted host code and must check current exact-target authorization,
+/// issuer/audience/client/session validity and revocation on each invocation.
+/// There is no permissive default. Never construct its result from client claims.
+/// No HTTP framing, listener, real Identity integration or delivery guarantee.
+pub fn dispatch_reader(
+    registry: &Registry,
+    reader: &mut impl Read,
+    mut verify: impl FnMut(&DiscoveryTarget<'_>) -> Result<SessionBinding, VerificationError>,
+) -> Vec<u8> {
+    let body = match read_body(reader) {
+        Ok(body) => body,
+        Err(ReadError::TooLarge) => return error("request_too_large"),
+        Err(ReadError::Unavailable) => return error("unavailable"),
+    };
+    let decoded = match decode(&body) {
+        Ok(value) => value,
+        Err(DecodeError::Invalid) => return error("invalid_request"),
+        Err(DecodeError::TooLarge) => return error("request_too_large"),
+        Err(DecodeError::Version) => return error("unsupported_version"),
+    };
+    let target = DiscoveryTarget {
+        provider: &decoded.provider,
+        grant: &decoded.grant,
+        capability: decoded.request().operation.capability(),
+    };
+    let initial = match verify(&target) {
+        Ok(binding) => binding,
+        Err(_) => return error("denied"),
+    };
+    // The registry checks the grant before dispatch and again after mapping.
+    // Map only a successful result; discard it if the exact session changes,
+    // is revoked, or current verification becomes unavailable.
+    let result = registry.execute_mapped(&initial.principal, decoded.request(), |response| {
+        let payload = encode(response)?;
+        match verify(&target) {
+            Ok(binding) if binding == initial => Ok(payload),
+            _ => Err(PolicyError::Denied),
+        }
+    });
+    match result {
+        Ok(bytes) => bytes,
+        Err(PolicyError::InvalidRequest) => error("invalid_request"),
+        Err(PolicyError::Denied) => error("denied"),
+        Err(_) => error("unavailable"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -629,5 +738,214 @@ mod tests {
             mutated[i] = 0xff;
             code(&r, &mutated, "invalid_request");
         }
+    }
+
+    fn fixture_binding() -> SessionBinding {
+        SessionBinding::new(principal(), SessionId::new("fixture-session").unwrap())
+    }
+
+    fn reader_result(
+        r: &Registry,
+        reader: &mut impl Read,
+        verify: impl FnMut(&DiscoveryTarget<'_>) -> Result<SessionBinding, VerificationError>,
+    ) -> Value {
+        serde_json::from_slice(&dispatch_reader(r, reader, verify)).unwrap()
+    }
+
+    struct Fragmented<'a> {
+        remaining: &'a [u8],
+        max: usize,
+        total: usize,
+    }
+    impl Read for Fragmented<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.remaining.len().min(self.max).min(buf.len());
+            buf[..n].copy_from_slice(&self.remaining[..n]);
+            self.remaining = &self.remaining[n..];
+            self.total += n;
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn reader_fragmentation_and_exact_target_revalidation() {
+        let (_f, r) = setup();
+        let raw = serde_json::to_vec(&inspect()).unwrap();
+        let mut reader = Fragmented {
+            remaining: &raw,
+            max: 1,
+            total: 0,
+        };
+        let mut calls = 0;
+        let result = reader_result(&r, &mut reader, |target| {
+            calls += 1;
+            assert_eq!(target.provider, &ProviderId::new("local-a").unwrap());
+            assert_eq!(target.grant, &GrantId::new("grant-a").unwrap());
+            assert_eq!(target.capability, Capability::Inspect);
+            Ok(fixture_binding())
+        });
+        assert_eq!(calls, 2);
+        assert_eq!(reader.total, raw.len());
+        assert_eq!(result["entry"]["bytes"], "7");
+    }
+
+    #[test]
+    fn reader_bounds_and_malformed_bodies_never_verify() {
+        let (_f, r) = setup();
+        let mut raw = serde_json::to_vec(&inspect()).unwrap();
+        raw.resize(MAX_REQUEST_BYTES, b' ');
+        assert_eq!(
+            reader_result(&r, &mut raw.as_slice(), |_| Ok(fixture_binding()))["status"],
+            "ok"
+        );
+        raw.extend(std::iter::repeat_n(b' ', 4096));
+        let mut reader = Fragmented {
+            remaining: &raw,
+            max: 37,
+            total: 0,
+        };
+        let result = reader_result(&r, &mut reader, |_| {
+            panic!("must not verify oversized body")
+        });
+        assert_eq!(result["code"], "request_too_large");
+        assert_eq!(reader.total, MAX_REQUEST_BYTES + 1);
+        for bytes in [b"".as_slice(), b"{}", b"{\"version\":1}{}", b"\xff"] {
+            assert_eq!(
+                reader_result(&r, &mut &*bytes, |_| panic!(
+                    "must not verify malformed body"
+                ))["code"],
+                "invalid_request"
+            );
+        }
+    }
+
+    #[test]
+    fn reader_failures_are_sanitized_and_never_dispatched() {
+        struct Broken {
+            sent: bool,
+            kind: std::io::ErrorKind,
+        }
+        impl Read for Broken {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if !self.sent {
+                    self.sent = true;
+                    buf[0] = b'{';
+                    return Ok(1);
+                }
+                Err(std::io::Error::new(self.kind, "PRIVATE backend message"))
+            }
+        }
+        let (_f, r) = setup();
+        for kind in [
+            std::io::ErrorKind::Interrupted,
+            std::io::ErrorKind::TimedOut,
+            std::io::ErrorKind::UnexpectedEof,
+            std::io::ErrorKind::Other,
+        ] {
+            let value = reader_result(&r, &mut Broken { sent: false, kind }, |_| {
+                panic!("must not verify incomplete read")
+            });
+            assert_eq!(
+                value,
+                json!({"version":1,"status":"error","code":"unavailable"})
+            );
+        }
+    }
+
+    #[test]
+    fn reader_missing_or_unavailable_verification_denies_before_discovery() {
+        let (_f, r) = setup();
+        let raw = serde_json::to_vec(&inspect()).unwrap();
+        for err in [VerificationError::Denied, VerificationError::Unavailable] {
+            let mut calls = 0;
+            let result = reader_result(&r, &mut raw.as_slice(), |_| {
+                calls += 1;
+                Err(err)
+            });
+            assert_eq!(calls, 1);
+            assert_eq!(
+                result,
+                json!({"version":1,"status":"error","code":"denied"})
+            );
+        }
+    }
+
+    #[test]
+    fn reader_post_encoding_revocation_or_changed_session_discards_payload() {
+        let (_f, r) = setup();
+        let raw = serde_json::to_vec(&inspect()).unwrap();
+        for second in [
+            Err(VerificationError::Denied),
+            Err(VerificationError::Unavailable),
+            Ok(SessionBinding::new(
+                principal(),
+                SessionId::new("other-session").unwrap(),
+            )),
+            Ok(SessionBinding::new(
+                PrincipalId::new("other-user").unwrap(),
+                SessionId::new("fixture-session").unwrap(),
+            )),
+        ] {
+            let mut calls = 0;
+            let result = reader_result(&r, &mut raw.as_slice(), |_| {
+                calls += 1;
+                if calls == 1 {
+                    Ok(fixture_binding())
+                } else {
+                    second.clone()
+                }
+            });
+            assert_eq!(calls, 2);
+            assert_eq!(
+                result,
+                json!({"version":1,"status":"error","code":"denied"})
+            );
+        }
+    }
+
+    #[test]
+    fn reader_verifier_does_not_replace_local_grant_enforcement() {
+        let (_f, mut r) = setup();
+        let mut foreign = inspect();
+        foreign["provider"] = json!("local-b");
+        let mut hidden = list();
+        hidden["include_hidden"] = json!(true);
+        for request in [foreign, hidden] {
+            let raw = serde_json::to_vec(&request).unwrap();
+            let mut calls = 0;
+            let result = reader_result(&r, &mut raw.as_slice(), |_| {
+                calls += 1;
+                Ok(fixture_binding())
+            });
+            assert_eq!(calls, 1);
+            assert_eq!(result["code"], "denied");
+        }
+        r.revoke(&GrantId::new("grant-a").unwrap()).unwrap();
+        let raw = serde_json::to_vec(&inspect()).unwrap();
+        assert_eq!(
+            reader_result(&r, &mut raw.as_slice(), |_| Ok(fixture_binding()))["code"],
+            "denied"
+        );
+    }
+
+    #[test]
+    fn reader_distinguishes_list_and_search_targets_and_preserves_partial_reports() {
+        let (_f, r) = setup();
+        let mut request = list();
+        request["entries"] = json!(1);
+        let raw = serde_json::to_vec(&request).unwrap();
+        let result = reader_result(&r, &mut raw.as_slice(), |target| {
+            assert_eq!(target.capability, Capability::List);
+            Ok(fixture_binding())
+        });
+        assert_eq!(result["incomplete"], true);
+        request["operation"] = json!("search");
+        request["query"] = json!("report");
+        let raw = serde_json::to_vec(&request).unwrap();
+        let result = reader_result(&r, &mut raw.as_slice(), |target| {
+            assert_eq!(target.capability, Capability::FilenameSearch);
+            Ok(fixture_binding())
+        });
+        assert_eq!(result["entries"][0]["bytes"], "7");
     }
 }
