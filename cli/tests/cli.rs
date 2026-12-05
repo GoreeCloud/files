@@ -284,3 +284,37 @@ fn journal_list_is_bounded_private_and_read_only() {
     assert_eq!(fs::read(root.join("copied")).unwrap(), b"fixture");
     fs::remove_dir_all(&p).unwrap();
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn scoped_search_cli_reports_partial_results_and_relative_names() {
+    use std::os::unix::fs::symlink;
+    let p = std::env::temp_dir().join(format!("gc-files-search-cli-{}", std::process::id()));
+    fs::create_dir_all(p.join("nested")).unwrap();
+    fs::write(p.join("nested/REPORT"), b"fixture").unwrap();
+    fs::write(p.join("report-top"), b"fixture").unwrap();
+    symlink("nested", p.join("alias")).unwrap();
+    let bin = env!("CARGO_BIN_EXE_gc-files");
+    let run = |args: &[&str]| {
+        Command::new(bin)
+            .arg("scoped-search")
+            .arg(&p)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let result = run(&[".", "report"]);
+    assert!(result.status.success());
+    let stdout = String::from_utf8(result.stdout).unwrap();
+    assert!(stdout.contains("nested/REPORT") && stdout.contains("report-top"));
+    assert!(!stdout.contains(p.to_str().unwrap()) && !stdout.contains("alias/REPORT"));
+    assert_eq!(run(&[".", "report", "--depth", "0"]).status.code(), Some(3));
+    assert_eq!(
+        run(&[".", "report", "--scan-limit", "1"]).status.code(),
+        Some(3)
+    );
+    assert_eq!(run(&[".", "report", "--limit", "0"]).status.code(), Some(2));
+    assert_eq!(run(&[".", ""]).status.code(), Some(2));
+    assert_eq!(run(&["alias", "report"]).status.code(), Some(1));
+    fs::remove_dir_all(&p).unwrap();
+}

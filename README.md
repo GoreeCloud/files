@@ -13,7 +13,7 @@ cargo run --locked --offline -p gc-files -- list ./core
 cargo run --locked --offline -p gc-files -- search ./core discovery
 ```
 
-Linux-only scoped browsing: gc-files scoped-list ROOT . and gc-files scoped-inspect ROOT RELATIVE use descriptor-relative metadata lookup, no symlink traversal, no mount crossing beneath the selected root, bounded immediate listing and relative output. See [scoped browsing](docs/SCOPED-BROWSE.md). This is not a remote authorization boundary.
+Linux-only scoped browsing: gc-files scoped-list ROOT . and gc-files scoped-inspect ROOT RELATIVE use descriptor-relative metadata lookup, no symlink traversal, no mount crossing beneath the selected root, bounded immediate listing and relative output. Linux scoped recursive filename search: gc-files scoped-search ROOT . QUERY with global bounds and no symlink descent. See [scoped browsing](docs/SCOPED-BROWSE.md). This is not a remote authorization boundary.
 
 Listing, inspection and bounded recursive filename search do not modify source files. Hidden entries excluded by default, child symlinks not followed; filesystem changes may race path-based reads. This is not a security boundary for hostile or remotely accessible directories. No content indexing, general mutating operations, GUI, network gateway, integrations or packages yet. See [architecture](docs/ARCHITECTURE.md) and [security](SECURITY.md).
 

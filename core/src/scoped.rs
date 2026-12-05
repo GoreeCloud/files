@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Linux-only local copy primitive. No general remote authorization or hostile-writer guarantee.
+//! Linux-only scoped discovery and copy. No remote authorization or hostile-writer guarantee.
 use crate::{Entry, Kind, Limits, Report};
 use rustix::fs::{linkat, openat2, AtFlags, Dir, Mode, OFlags, ResolveFlags, CWD};
 use std::{
@@ -111,6 +111,150 @@ fn stable(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
         && a.mtime_nsec() == b.mtime_nsec()
         && a.ctime() == b.ctime()
         && a.ctime_nsec() == b.ctime_nsec()
+}
+
+/// Depth-first streaming traversal; at most depth + 1 open directory streams.
+struct ScopedSearch<'a> {
+    query: &'a str,
+    include_hidden: bool,
+    limits: Limits,
+    report: Report,
+}
+
+impl ScopedSearch<'_> {
+    // Return true to stop globally at a scan/result limit. Depth truncation alone
+    // does not prevent searching sibling directories.
+    fn visit(
+        &mut self,
+        root: &ScopedRoot,
+        path: &Path,
+        depth: usize,
+        expected: Option<(u64, u64)>,
+    ) -> io::Result<bool> {
+        let opened = openat2(
+            &root.root,
+            path,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+            CHILD_RESOLVE,
+        )
+        .map(File::from)
+        .map_err(io::Error::from)
+        .and_then(|fd| {
+            let m = fd.metadata()?;
+            if expected.is_some_and(|id| id != (m.dev(), m.ino())) {
+                return Err(io::Error::other(
+                    "directory identity changed before descent",
+                ));
+            }
+            let dir = Dir::read_from(&fd)?;
+            Ok((fd, dir, (m.dev(), m.ino())))
+        });
+        let (fd, mut dir, identity) = match opened {
+            Ok(value) => value,
+            Err(e) if depth == 0 => return Err(e),
+            Err(_) => {
+                self.report.skipped_errors += 1;
+                return Ok(false);
+            }
+        };
+        let mut stop = false;
+        for item in &mut dir {
+            let item = match item {
+                Ok(item) => item,
+                Err(_) => {
+                    self.report.skipped_errors += 1;
+                    break;
+                }
+            };
+            let raw = item.file_name().to_bytes();
+            if raw == b"." || raw == b".." {
+                continue;
+            }
+            if self.report.scanned == self.limits.scanned {
+                self.report.truncated = true;
+                stop = true;
+                break;
+            }
+            self.report.scanned += 1;
+            if raw.is_empty() || raw.contains(&b'/') {
+                self.report.skipped_errors += 1;
+                continue;
+            }
+            let name = OsStr::from_bytes(raw);
+            if !self.include_hidden && crate::hidden(name) {
+                continue;
+            }
+            let child_path = if path == Path::new(".") {
+                PathBuf::from(name)
+            } else {
+                path.join(name)
+            };
+            if browse_path(&child_path).is_err() {
+                self.report.skipped_errors += 1;
+                continue;
+            }
+            // Resolve from the root for every observation; additionally compare the
+            // enumerated parent after visiting it. Never follow a final symlink.
+            let metadata = match openat2(
+                &root.root,
+                &child_path,
+                OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::empty(),
+                CHILD_RESOLVE,
+            )
+            .map(File::from)
+            .map_err(io::Error::from)
+            .and_then(|f| f.metadata())
+            {
+                Ok(m) => m,
+                Err(_) => {
+                    self.report.skipped_errors += 1;
+                    continue;
+                }
+            };
+            let entry = metadata_entry(&child_path, &metadata);
+            let directory = entry.kind == Kind::Directory;
+            if crate::contains_ascii_casefold(name, self.query) {
+                if self.report.entries.len() == self.limits.entries {
+                    self.report.truncated = true;
+                    stop = true;
+                    break;
+                }
+                self.report.entries.push(entry);
+            }
+            if directory {
+                if depth == self.limits.depth {
+                    self.report.truncated = true;
+                } else if self.visit(
+                    root,
+                    &child_path,
+                    depth + 1,
+                    Some((metadata.dev(), metadata.ino())),
+                )? {
+                    stop = true;
+                    break;
+                }
+            }
+        }
+        // Even after a limit, fail the whole report if a traversed directory has
+        // observably moved or been replaced. No claim of an atomic snapshot.
+        let current = File::from(openat2(
+            &root.root,
+            path,
+            OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+            CHILD_RESOLVE,
+        )?)
+        .metadata()?;
+        let original = fd.metadata()?;
+        if identity != (current.dev(), current.ino())
+            || identity != (original.dev(), original.ino())
+        {
+            return Err(io::Error::other("directory changed during search"));
+        }
+        Ok(stop)
+    }
 }
 
 impl ScopedRoot {
@@ -234,6 +378,31 @@ impl ScopedRoot {
         }
         report.entries.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(report)
+    }
+
+    /// Bounded recursive filename search below a selected root-relative directory.
+    /// ASCII-insensitive substring matching; no content reads or link traversal.
+    pub fn search_relative(
+        &self,
+        path: &Path,
+        query: &str,
+        include_hidden: bool,
+        limits: Limits,
+    ) -> io::Result<Report> {
+        browse_path(path)?;
+        let limits = limits.validate()?;
+        if query.is_empty() || query.len() > 1024 {
+            return Err(invalid("query must contain 1–1024 bytes"));
+        }
+        let mut search = ScopedSearch {
+            query,
+            include_hidden,
+            limits,
+            report: Report::default(),
+        };
+        search.visit(self, path, 0, None)?;
+        search.report.entries.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(search.report)
     }
 
     fn source_anchor(

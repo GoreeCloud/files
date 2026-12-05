@@ -9,3 +9,4 @@
 - Read-only Linux copy-plan with explicit destination conflict reporting and shared argument validation; publication still refuses replacement.
 - Linux descriptor-scoped immediate browsing and metadata inspection with bounded reports and relative paths.
 - Bounded private read-only journal inventory with explicit unresolved and incomplete reports, without path disclosure or replay.
+- Linux descriptor-scoped recursive filename search with global scan/result limits, bounded depth-first traversal and partial-result reporting.

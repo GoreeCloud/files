@@ -334,3 +334,158 @@ fn scoped_browse_remains_anchored_after_selected_root_rename() {
     );
     assert!(root.inspect_relative(Path::new("replacement")).is_err());
 }
+
+#[test]
+fn scoped_search_matches_names_not_contents_and_hides_subtrees() {
+    use gc_files_core::{Kind, Limits};
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+    let t = Fixture::new();
+    let outside = Fixture::new();
+    fs::write(outside.0.join("REPORT-outside"), b"fixture").unwrap();
+    fs::create_dir_all(t.0.join("nested/deep")).unwrap();
+    fs::create_dir(t.0.join(".hidden")).unwrap();
+    fs::write(t.0.join("nested/REPORT.pdf"), b"fixture").unwrap();
+    let raw = OsString::from_vec(b"report-\xff".to_vec());
+    fs::write(t.0.join("nested/deep").join(&raw), b"fixture").unwrap();
+    fs::write(t.0.join(".hidden/report.txt"), b"fixture").unwrap();
+    fs::write(t.0.join("unrelated"), b"REPORT").unwrap();
+    symlink(&outside.0, t.0.join("escape")).unwrap();
+    symlink("missing", t.0.join("report-link")).unwrap();
+    let root = ScopedRoot::open(&t.0).unwrap();
+    let r = root
+        .search_relative(Path::new("."), "report", false, Limits::default())
+        .unwrap();
+    assert!(!r.truncated && r.skipped_errors == 0);
+    assert_eq!(r.entries.len(), 3);
+    assert!(r
+        .entries
+        .iter()
+        .any(|e| e.path == Path::new("report-link") && e.kind == Kind::Symlink));
+    assert!(r
+        .entries
+        .iter()
+        .any(|e| e.path == Path::new("nested/deep").join(&raw)));
+    assert!(!r
+        .entries
+        .iter()
+        .any(|e| e.path.starts_with("escape") || e.path.starts_with(".hidden")));
+    assert_eq!(
+        root.search_relative(Path::new("."), "REPORT", true, Limits::default())
+            .unwrap()
+            .entries
+            .len(),
+        4
+    );
+    assert_eq!(
+        root.search_relative(Path::new("nested"), "report", false, Limits::default())
+            .unwrap()
+            .entries
+            .len(),
+        2
+    );
+    assert!(root
+        .search_relative(Path::new("escape"), "report", true, Limits::default())
+        .is_err());
+}
+
+#[test]
+fn scoped_search_bounds_are_global_and_depth_is_relative_to_start() {
+    use gc_files_core::Limits;
+    let t = Fixture::new();
+    for name in ["a", "b"] {
+        fs::create_dir_all(t.0.join(name).join("deep")).unwrap();
+        fs::write(t.0.join(name).join("match"), b"x").unwrap();
+        fs::write(t.0.join(name).join("deep/match"), b"x").unwrap();
+    }
+    let root = ScopedRoot::open(&t.0).unwrap();
+    let depth = root
+        .search_relative(
+            Path::new("."),
+            "match",
+            false,
+            Limits {
+                depth: 1,
+                ..Limits::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(depth.entries.len(), 2);
+    assert!(depth.truncated);
+    let exact = root
+        .search_relative(
+            Path::new("."),
+            "match",
+            false,
+            Limits {
+                entries: 4,
+                scanned: 8,
+                ..Limits::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(exact.entries.len(), 4);
+    assert_eq!(exact.scanned, 8);
+    assert!(!exact.truncated);
+    let limited = root
+        .search_relative(
+            Path::new("."),
+            "match",
+            false,
+            Limits {
+                entries: 1,
+                ..Limits::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(limited.entries.len(), 1);
+    assert!(limited.truncated);
+    let scanned = root
+        .search_relative(
+            Path::new("."),
+            "absent",
+            false,
+            Limits {
+                scanned: 3,
+                ..Limits::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(scanned.scanned, 3);
+    assert!(scanned.truncated && scanned.entries.is_empty());
+    let no_match = root
+        .search_relative(Path::new("."), "absent", false, Limits::default())
+        .unwrap();
+    assert!(no_match.entries.is_empty() && !no_match.truncated);
+    assert!(root
+        .search_relative(Path::new("."), "", false, Limits::default())
+        .is_err());
+    assert!(root
+        .search_relative(Path::new("."), &"x".repeat(1025), false, Limits::default())
+        .is_err());
+    assert!(root
+        .search_relative(Path::new("../a"), "match", false, Limits::default())
+        .is_err());
+}
+
+#[test]
+fn scoped_search_pins_selected_root_and_rejects_ancestor_symlinks() {
+    use gc_files_core::Limits;
+    let t = Fixture::new();
+    let old = t.0.join("root");
+    let moved = t.0.join("moved");
+    fs::create_dir_all(old.join("nested")).unwrap();
+    fs::write(old.join("nested/report-original"), b"x").unwrap();
+    let root = ScopedRoot::open(&old).unwrap();
+    fs::rename(&old, &moved).unwrap();
+    fs::create_dir_all(old.join("nested")).unwrap();
+    fs::write(old.join("nested/report-replacement"), b"x").unwrap();
+    symlink(&old, moved.join("alias")).unwrap();
+    let r = root
+        .search_relative(Path::new("."), "report", true, Limits::default())
+        .unwrap();
+    assert_eq!(r.entries.len(), 1);
+    assert_eq!(r.entries[0].path, Path::new("nested/report-original"));
+    assert!(root
+        .search_relative(Path::new("alias/nested"), "report", true, Limits::default())
+        .is_err());
+}
