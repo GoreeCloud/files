@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <QGuiApplication>
+#include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickWindow>
@@ -246,6 +247,10 @@ private:
 int main(int argc,char **argv){
     QGuiApplication app(argc,argv);
     QQuickStyle::setStyle("Basic");
+    app.setDesktopFileName("com.goreecloud.files");
+    const QIcon approvedIcon(":/identity/app-icon.svg");
+    if(approvedIcon.isNull()||approvedIcon.pixmap(32,32).isNull())return 1;
+    app.setWindowIcon(approvedIcon);
     const auto args=app.arguments();bool smoke=args.size()==3&&args[1]=="--smoke";
     bool sessionSmoke=args.size()==3&&args[1]=="--session-smoke";
     if(args.size()!=1&&!smoke&&!sessionSmoke)return 2;
@@ -254,6 +259,7 @@ int main(int argc,char **argv){
     engine.load(QUrl("qrc:/Main.qml"));
     if(engine.rootObjects().isEmpty())return 1;
     auto window=qobject_cast<QQuickWindow*>(engine.rootObjects().first());if(!window)return 1;
+    window->setIcon(approvedIcon);
     if(smoke){
         auto phase=std::make_shared<int>(0);
         QObject::connect(&browser,&Browser::finished,&app,[&,phase]{

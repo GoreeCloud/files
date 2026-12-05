@@ -38,9 +38,7 @@ ApplicationWindow {
             color: tokens.surface; radius: tokens.radiusMd
             RowLayout {
                 anchors.fill: parent; anchors.margins: tokens.space3
-                Rectangle { width: 44; height: 44; radius: tokens.radiusSm; color: tokens.container
-                    Image { anchors.centerIn: parent; width: 24; height: 24; source: win.dark ? "icons/folder-dark.svg" : "icons/folder-light.svg" }
-                }
+                Image { objectName: "approvedIcon"; Layout.preferredWidth: 48; Layout.preferredHeight: 48; source: "qrc:/identity/app-icon.svg"; fillMode: Image.PreserveAspectFit }
                 ColumnLayout {
                     spacing: 0
                     LabelText { text: "GOREECLOUD"; color: tokens.brand; font.bold: true }

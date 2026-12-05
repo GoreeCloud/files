@@ -9,7 +9,7 @@ body { margin:0; font:var(--gc-type-body)/var(--gc-line-body) var(--gc-font-ui);
 .identity { display:flex; align-items:center; gap:var(--gc-space-3); min-inline-size:130px; }
 .identity strong { display:block; font-size:var(--gc-type-section); letter-spacing:-.04em; line-height:1.1; }
 .eyebrow { font-size:var(--gc-type-label); font-weight:750; letter-spacing:.075em; color:var(--gc-brand); margin:0 0 var(--gc-space-1); }
-.product-symbol { display:grid; place-items:center; inline-size:48px; block-size:48px; background:var(--gc-brand); color:var(--gc-on-brand); border-radius:var(--gc-radius-md); }
+.product-symbol { display:block; inline-size:48px; block-size:48px; object-fit:contain; flex-shrink:0; }
 [data-icon] { display:inline-flex; align-items:center; justify-content:center; flex:none; }
 svg.glyph { inline-size:var(--gc-icon-lg); block-size:var(--gc-icon-lg); flex:none; }
 .product-symbol .glyph { inline-size:var(--gc-icon-xl); block-size:var(--gc-icon-xl); }
