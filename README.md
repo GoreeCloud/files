@@ -1,2 +1,22 @@
-# files
-Planned native, open-source, privacy-first file manager for Linux and other platforms. Designed for local and remote browsing, tabs, split panes, safe file operations, previews, archives, search, metadata, automation and GoreeCloud interoperability, with a Qt Quick desktop UI, Rust core, CLI and scoped remote access.
+# GoreeCloud Files
+
+Native, privacy-first file management for the GoreeCloud ecosystem. This repository is an early development foundation, not a released file manager.
+
+## Developer foundation
+
+Rust workspace with a read-only local discovery library and CLI. No external crates. Build using Rust 1.85 or later:
+
+```sh
+cargo test --workspace --locked --offline
+cargo run --locked --offline -p gc-files -- --help
+cargo run --locked --offline -p gc-files -- list ./core
+cargo run --locked --offline -p gc-files -- search ./core discovery
+```
+
+Listing, inspection and bounded recursive filename search do not modify source files. Hidden entries excluded by default, child symlinks not followed; filesystem changes may race path-based reads. This is not a security boundary for hostile or remotely accessible directories. No content indexing, mutating operations, GUI, network gateway, integrations or packages yet. See [architecture](docs/ARCHITECTURE.md) and [security](SECURITY.md).
+
+Planned: Qt Quick Linux application, mobile/native clients, scoped web gateway, professional file operations, previews, storage providers and ecosystem integration.
+
+## License
+
+Original GoreeCloud source in this repository is licensed under GNU GPL version 3 or (at your option) any later version, as described in [LICENSE](LICENSE). Third-party code/assets require separate qualification and notices.

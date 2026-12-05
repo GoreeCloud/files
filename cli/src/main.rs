@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#![forbid(unsafe_code)]
+use gc_files_core::{inspect, list, search, Entry, Limits, Report};
+use std::{
+    ffi::OsString,
+    io::{self, Write},
+    path::Path,
+    process::ExitCode,
+};
+
+const HELP: &str = "gc-files — local read-only developer foundation\n\nUsage:\n  gc-files list <directory> [--hidden] [--limit N] [--scan-limit N]\n  gc-files inspect <path>\n  gc-files search <directory> <query> [--hidden] [--limit N] [--scan-limit N] [--depth N]\n  gc-files --help | --version\n\nExit: 0 success, 1 IO error, 2 invalid arguments, 3 incomplete results.\nPaths printed in escaped debug form; not a machine-readable API.\n";
+
+fn line(w: &mut impl Write, e: &Entry) -> io::Result<()> {
+    writeln!(
+        w,
+        "{:?}\t{}\t{:?}",
+        e.kind,
+        e.bytes.map_or("-".into(), |v| v.to_string()),
+        e.path
+    )
+}
+
+fn print_report(w: &mut impl Write, r: Report) -> io::Result<u8> {
+    for e in &r.entries {
+        line(w, e)?;
+    }
+    writeln!(
+        w,
+        "# entries={} scanned={} skipped_errors={} truncated={}",
+        r.entries.len(),
+        r.scanned,
+        r.skipped_errors,
+        r.truncated
+    )?;
+    Ok(if r.truncated || r.skipped_errors > 0 {
+        3
+    } else {
+        0
+    })
+}
+fn usage_error(s: &str) -> (u8, String) {
+    (2, s.into())
+}
+fn io_error(e: io::Error) -> (u8, String) {
+    (1, e.to_string())
+}
+fn run(args: Vec<OsString>, w: &mut impl Write) -> Result<u8, (u8, String)> {
+    let cmd = args
+        .first()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| usage_error("command required"))?;
+    if matches!(cmd, "--help" | "-h" | "--version" | "-V") {
+        if args.len() != 1 {
+            return Err(usage_error("unexpected arguments"));
+        }
+        if matches!(cmd, "--version" | "-V") {
+            writeln!(w, "gc-files {}", env!("CARGO_PKG_VERSION")).map_err(io_error)?;
+        } else {
+            write!(w, "{HELP}").map_err(io_error)?;
+        }
+        return Ok(0);
+    }
+    if !matches!(cmd, "inspect" | "list" | "search") {
+        return Err(usage_error("unknown command"));
+    }
+    let path = args.get(1).ok_or_else(|| usage_error("path required"))?;
+    if cmd == "inspect" {
+        if args.len() != 2 {
+            return Err(usage_error("inspect takes exactly one path"));
+        }
+        line(w, &inspect(Path::new(path)).map_err(io_error)?).map_err(io_error)?;
+        return Ok(0);
+    }
+    let start = if cmd == "search" { 3 } else { 2 };
+    let query = if cmd == "search" {
+        Some(
+            args.get(2)
+                .and_then(|q| q.to_str())
+                .ok_or_else(|| usage_error("UTF-8 query required"))?,
+        )
+    } else {
+        None
+    };
+    let mut limits = Limits::default();
+    let mut hidden = false;
+    let mut i = start;
+    while i < args.len() {
+        let flag = args[i]
+            .to_str()
+            .ok_or_else(|| usage_error("invalid option"))?;
+        if flag == "--hidden" {
+            hidden = true;
+            i += 1;
+            continue;
+        }
+        if !matches!(flag, "--limit" | "--scan-limit" | "--depth")
+            || (flag == "--depth" && cmd != "search")
+        {
+            return Err(usage_error("unknown option"));
+        }
+        let value = args
+            .get(i + 1)
+            .and_then(|a| a.to_str())
+            .and_then(|s| s.parse::<usize>().ok())
+            .ok_or_else(|| usage_error("numeric option value required"))?;
+        match flag {
+            "--limit" => limits.entries = value,
+            "--scan-limit" => limits.scanned = value,
+            "--depth" => limits.depth = value,
+            _ => unreachable!(),
+        }
+        i += 2;
+    }
+    if !(1..=10000).contains(&limits.entries)
+        || !(1..=100000).contains(&limits.scanned)
+        || limits.depth > 64
+        || query.is_some_and(|q| q.is_empty() || q.len() > 1024)
+    {
+        return Err(usage_error("limits or query out of range"));
+    }
+    let r = match query {
+        Some(q) => search(Path::new(path), q, hidden, limits),
+        None => list(Path::new(path), hidden, limits),
+    }
+    .map_err(io_error)?;
+    print_report(w, r).map_err(io_error)
+}
+fn main() -> ExitCode {
+    match run(
+        std::env::args_os().skip(1).collect(),
+        &mut io::stdout().lock(),
+    ) {
+        Ok(c) => ExitCode::from(c),
+        Err((code, message)) => {
+            eprintln!("gc-files: {message}");
+            ExitCode::from(code)
+        }
+    }
+}

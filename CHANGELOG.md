@@ -1,0 +1,6 @@
+# Changelog
+
+## Unreleased
+
+- Initial read-only Rust discovery library and CLI for bounded directory listing, metadata inspection and filename search, with synthetic tests.
+- No application release or GUI claimed.
