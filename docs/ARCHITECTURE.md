@@ -5,3 +5,5 @@ The shared Rust library returns typed local entries and bounded reports; the CLI
 Future components: operation journal, safe no-clobber publishing and recovery, provider adapters, native UI, scoped gateway and qualified integrations. Before admitting external dependencies record exact versions, SPDX, provenance, advisories, privilege and interoperability. No third-party source copied; Rust standard library plus pinned Rustix for scoped Linux copy. Target Qt Quick 6.12.0 under GC UI; no runtime evidence yet.
 
 The v1 read-only provider interface now delegates scoped discovery to one explicitly selected Linux root. Capability negotiation reports supported and missing requirements, not authority or runtime success; copy/journal operations remain separate. See PROVIDERS.md.
+
+The local Linux in-process grant registry now binds trusted principal/provider/grant labels, scopes discovery requests and enforces expiry, revocation, hidden policy and per-request limits. No authentication, transport or remote authorization qualification. See ACCESS.md.
