@@ -19,3 +19,4 @@
 - Compact synthetic web workspace toolbar and visible-only multi-selection with exact metadata totals.
 - Separate inspection and checked states; add responsive icon-grid and list browsing views.
 - Native Qt Quick Linux synthetic discovery preview using the shared Rust core.
+- Trusted native local-root preparation/approval/close lifecycle; synchronize canonical tagline in both previews.

@@ -1,5 +1,7 @@
 # GoreeCloud Files
 
+**My files. My devices. My control.**
+
 Native, privacy-first file management for the GoreeCloud ecosystem. This repository is an early development foundation, not a released file manager.
 
 ## Developer foundation
@@ -15,7 +17,7 @@ cargo run --locked --offline -p gc-files -- search ./core discovery
 
 Linux-only scoped browsing: gc-files scoped-list ROOT . and gc-files scoped-inspect ROOT RELATIVE use descriptor-relative metadata lookup, no symlink traversal, no mount crossing beneath the selected root, bounded immediate listing and relative output. Linux scoped recursive filename search: gc-files scoped-search ROOT . QUERY with global bounds and no symlink descent. See [scoped browsing](docs/SCOPED-BROWSE.md). This is not a remote authorization boundary.
 
-Listing, inspection and bounded recursive filename search do not modify source files. Hidden entries excluded by default, child symlinks not followed; filesystem changes may race path-based reads. This is not a security boundary for hostile or remotely accessible directories. No content indexing, general mutating operations, GUI, network gateway, integrations or packages yet. See [architecture](docs/ARCHITECTURE.md) and [security](SECURITY.md).
+Listing, inspection and bounded recursive filename search do not modify source files. Hidden entries excluded by default, child symlinks not followed; filesystem changes may race path-based reads. This is not a security boundary for hostile or remotely accessible directories. No content indexing, general mutating operations, live network gateway, production integrations or packages yet. See [architecture](docs/ARCHITECTURE.md) and [security](SECURITY.md).
 
 Linux developer-only, unjournaled: `gc-files copy-new <root> <source-relative> <new-name> --apply` copies up to 64 MiB to a new name directly in the explicitly selected root, without replacing existing data. Requires Linux openat2, procfs and O_TMPFILE; see [limitations](docs/SCOPED-COPY.md). Fetch locked dependencies before offline builds. No remote access authorization.
 
@@ -29,13 +31,17 @@ The in-process bounded [gateway JSON discovery contract](docs/GATEWAY-CONTRACT.m
 
 The isolated [gateway reader boundary](docs/TRANSPORT-BOUNDARY.md) bounds body reads and requires trusted exact-session verification before and after authorized discovery. No live Identity adapter or listener.
 
-The dependency-free [discovery client SDK](docs/CLIENT-SDK.md) validates requests and responses, preserves byte-safe paths and supports independent synthetic Rust/JavaScript interoperability tests. No live transport or UI.
+The dependency-free [discovery client SDK](docs/CLIENT-SDK.md) validates requests and responses, preserves byte-safe paths and supports independent synthetic Rust/JavaScript interoperability tests. No live transport.
 
 The [synthetic web workspace](docs/WEB-WORKSPACE.md) supports local preview browsing and search using the shared SDK and pinned GC UI Stable assets. No live files or authentication.
 
 A [native Qt Quick 6.12.0 Linux development preview](docs/NATIVE-LINUX.md) uses the Rust discovery core against synthetic fixtures only.
 
-Planned: Qt Quick Linux application, mobile/native clients, scoped web gateway, professional file operations, previews, storage providers and ecosystem integration.
+Native local management is intended to work independently of any account or server. Web is the optional browser client for explicitly authorized remote roots, not a second filesystem engine or cloud-storage service. Drive owns persistent cloud storage, sharing and revisions. The current native and web previews remain synthetic.
+
+The [local root session lifecycle](docs/LOCAL-ROOT-SESSION.md) is a tested core contract, not yet connected to the native picker.
+
+Planned: production native clients, scoped web gateway, professional file operations, previews, storage providers and ecosystem integration.
 
 ## License
 
