@@ -7,7 +7,10 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
@@ -34,8 +37,13 @@ class LocalStorageTest {
     private val engine = Engine(listOf(phone, card), journal)
     private fun at(path: String): Path = roots.getValue(path.substringBefore('/')).let { if ('/' in path) it.resolve(path.substringAfter('/')) else it }
 
-    /** Memory cards know only even seconds. */
-    private val exactness = if (System.getProperty("files.test.coarse") == "true") 2_000L else 1L
+    /** On Android, the names show where a test hangs. */
+    @get:Rule val names = object : TestWatcher() {
+        override fun starting(test: Description) { if (System.getProperty("files.test.names") != null) println("  ${test.methodName}") }
+    }
+
+    /** In milliseconds. Android itself knows only whole seconds, and memory cards only even ones. */
+    private val exactness = System.getProperty("files.test.exactness", "1").toLong()
     private fun time(path: Path) = Files.getLastModifiedTime(path).toMillis() / exactness
     private fun needLinks() = assumeTrue("this storage knows no links", try {
         Files.createSymbolicLink(at("phone/try"), outside); Files.delete(at("phone/try")); true
@@ -88,6 +96,14 @@ class LocalStorageTest {
         write("phone/a", ""); phone.clearHeldName(name, "mine"); assertTrue(Files.exists(at("phone/a")))
         write("phone/a", "GoreeCloud Files holds this name: mine\n"); phone.clearHeldName(name, "mine")
         assertFalse(Files.exists(at("phone/a")))
+        for (rest in listOf("", "GoreeCloud Fi", "\u0000\u0000\u0000")) {
+            write("phone/a", rest); phone.clearHeldName(name, "mine", interrupted = true)
+            assertFalse(rest, Files.exists(at("phone/a")))
+        }
+        for (other in listOf("x", "GoreeCloud Files holds this name: other", "\u0000".repeat(200))) {
+            write("phone/a", other); phone.clearHeldName(name, "mine", interrupted = true)
+            assertTrue(other, Files.exists(at("phone/a")))
+        }
     }
 
     @Test fun linksNeverLeadOutside() {
@@ -136,6 +152,12 @@ class LocalStorageTest {
         assertEquals(2, Line.readAll(journal.read("operation9")).good.size)
     }
 
+    /** Android can report an error for a file that the ended process was writing. Its contents are still judged. */
+    private fun read(file: java.io.File): String {
+        val stream = file.inputStream()
+        try { return stream.readBytes().decodeToString() } finally { try { stream.close() } catch (_: java.io.IOException) { } }
+    }
+
     @Test fun aKilledProcessLosesNothing() {
         val random = Random(7)
         val texts = (0 until 40).associate { "f$it.bin" to "$it ".repeat(20_000) }
@@ -150,12 +172,12 @@ class LocalStorageTest {
             Thread.sleep(random.nextLong(5, 120))
             process.destroyForcibly().waitFor()
             kills++
-            val found = listOf("phone", "card").flatMap { side -> at(side).toFile().walkBottomUp().filter { it.isFile && !it.name.endsWith(".part") }.map { it.readText() } }.toSet()
+            val found = listOf("phone", "card").flatMap { side -> at(side).toFile().walkBottomUp().filter { it.isFile && !it.name.endsWith(".part") }.map { read(it) } }.toSet()
             assertTrue("after kill $kills", found.containsAll(texts.values))
         }
         val engine = Engine(listOf(phone, card), journal)
         engine.history().filter { it.outcome == Outcome.UNFINISHED }.forEach { assertEquals(Outcome.DONE, engine.resume(it.id, { Choice.KEEP_BOTH }).outcome) }
-        val all = listOf("phone", "card").flatMap { side -> at(side).toFile().walkBottomUp().filter { it.isFile }.map { it.name to it.readText() } }
+        val all = listOf("phone", "card").flatMap { side -> at(side).toFile().walkBottomUp().filter { it.isFile }.map { it.name to read(it) } }
         assertEquals(texts.toList().sortedBy { it.first }, all.sortedBy { it.first })
     }
 

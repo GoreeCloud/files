@@ -113,6 +113,20 @@ class FakeStorage(override val id: String, private val world: World, private val
         needParent(to)
         if (node(from) == null) throw NotThere()
         if (node(to) != null) throw NameTaken()
+        if (node(from)!!.kind != Kind.FOLDER) {
+            // The name is held by a small file first, as on a real storage. It is never saved by itself.
+            val hold = Node(Kind.FILE, modified = world.time)
+            put(to, hold)
+            try {
+                world.step(id)
+                hold.data = held(token); hold.durable = false
+                world.step(id)
+            } catch (problem: StorageProblem) {
+                nodes.remove(to.toString())
+                throw problem
+            }
+            nodes.remove(to.toString())
+        }
         val old = key(from)
         val moving = nodes.filterKeys { it == old || it.startsWith("$old/") }.toMap()
         moving.forEach { (k, v) -> nodes.remove(k); nodes[to.toString() + k.removePrefix(old)] = v }
@@ -120,7 +134,10 @@ class FakeStorage(override val id: String, private val world: World, private val
         world.step(id)
     }
 
-    override fun clearHeldName(to: StoragePath, token: String) = world.step(id)
+    override fun clearHeldName(to: StoragePath, token: String, interrupted: Boolean) {
+        world.step(id)
+        if (node(to)?.let { it.kind == Kind.FILE && isHeld(it.data, token, interrupted) } == true) delete(to)
+    }
 
     override fun delete(path: StoragePath) {
         world.step(id)

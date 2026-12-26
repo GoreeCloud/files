@@ -37,7 +37,7 @@ jobs:
         api: [30, 36]
     name: android-${{ matrix.api }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       IMAGE: system-images;android-${{ matrix.api }};default;x86_64
     steps:

@@ -341,4 +341,33 @@ class EngineTest {
         refused(Reason.NOT_THERE) { engine.delete(chosen) }
         assertTrue((System.nanoTime() - start) / 1e9 < 20)
     }
+
+    /** The empty file of someone else has no contents to lose, but it is still not ours to delete. */
+    @Test fun anEmptyFileInTheWayStaysAfterAnInterruption() {
+        phone.file("a.txt", "mine").file("b.txt", "two")
+        phone.onRead = { if (it == "a.txt" && card.nodes["a.txt"] == null) card.file("a.txt", "") }
+        try { engine.move(listOf(p("a.txt"), p("b.txt")), c(""), { throw PowerLoss() }) } catch (_: PowerLoss) { }
+        world.restart()
+        val again = newEngine()
+        assertEquals(Outcome.DONE, again.resume(again.history().single().id, { Choice.KEEP_BOTH }).outcome)
+        assertEquals("", text(card, "a.txt")); assertEquals("mine", text(card, "a (2).txt"))
+    }
+
+    /** An empty file was moved, but the journal could not say so any more. It must not be taken for a leftover. */
+    @Test fun anEmptyFileOfOnesOwnSurvivesEveryInterruption() {
+        for (toCard in listOf(true, false)) for (stop in listOf(true, false)) {
+            fun act() = engine.move(listOf(p("d/empty.txt"), p("d/other.txt")), if (toCard) c("") else p("x"), never)
+            fun prepare() { phone.nodes.clear(); card.nodes.clear(); journal.all.clear(); phone.file("d/empty.txt", "").file("d/other.txt", "o").folder("x"); world.restart() }
+            prepare(); act()
+            for (at in 1..world.steps) {
+                prepare(); world.losePowerAt = at
+                try { act() } catch (_: PowerLoss) { }
+                world.restart()
+                val again = newEngine()
+                for (left in again.history()) if (left.outcome == Outcome.UNFINISHED) if (stop) again.stop(left.id) else again.resume(left.id, never)
+                val names = (phone.nodes + card.nodes).filter { it.value.kind == Kind.FILE }.keys.map { it.substringAfterLast('/') }
+                assertTrue("$toCard $stop $at: $names", "empty.txt" in names && "other.txt" in names && names.toSet().size == 2)
+            }
+        }
+    }
 }

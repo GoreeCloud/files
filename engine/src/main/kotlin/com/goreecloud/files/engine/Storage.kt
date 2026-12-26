@@ -45,8 +45,11 @@ interface Storage {
     /** Moves inside this storage in one step. [token] marks a name that is held for this move. */
     fun moveNew(from: StoragePath, to: StoragePath, token: String)
 
-    /** Removes what an interrupted [moveNew] with this token left at [to]. Anything else there stays. */
-    fun clearHeldName(to: StoragePath, token: String)
+    /**
+     * Removes what an interrupted [moveNew] with this token left at [to]. Anything else there stays.
+     * With [interrupted], the mark may be cut off, zeros or empty, because it is never saved to disk by itself.
+     */
+    fun clearHeldName(to: StoragePath, token: String, interrupted: Boolean = false)
 
     /** Deletes a file, a link or an empty folder. A folder with contents is refused. */
     fun delete(path: StoragePath)
@@ -60,4 +63,14 @@ interface Storage {
 
     /** Null if the storage does not say. */
     fun freeSpace(): Long?
+}
+
+/** The mark in a file that only holds a name. */
+internal fun held(token: String) = "GoreeCloud Files holds this name: $token\n".toByteArray()
+
+/** True if [found] is the mark of [token], or with [interrupted] what is left of it. */
+internal fun isHeld(found: ByteArray, token: String, interrupted: Boolean): Boolean {
+    val mark = held(token)
+    if (found.contentEquals(mark)) return true
+    return interrupted && found.size <= mark.size && (found.all { it == 0.toByte() } || found.contentEquals(mark.copyOf(found.size)))
 }
