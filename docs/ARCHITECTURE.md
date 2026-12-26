@@ -1,6 +1,6 @@
 # Architecture
 
-> Planned. Nothing here is built.
+> The `engine` module exists and is tested on computers. Everything else is planned.
 
 ## Modules
 
@@ -13,13 +13,30 @@
 | `provider` | Makes connected places available to other apps through Android's file picker |
 
 ## Safe Move
-1. Write the plan to the journal.
-2. On the same storage, rename the file in one step.
-3. Between two places, copy to a temporary name, save it to disk, and compare SHA-256 values.
+1. Look at everything, ask about every name that is taken, and write the whole plan to the journal.
+2. On the same storage, move each file in one step.
+3. Between two places, copy to a temporary name, save it to disk, read it back, and compare SHA-256 values.
 4. Give the copy its final name without overwriting anything.
-5. Remove the original, then mark the journal entry as finished.
+5. Remove the originals after **every** copy was checked. One failure keeps all of them.
+6. Mark the operation as finished.
 
 **After an interruption,** the journal says what was planned and what was checked. The engine looks at the real files again before it continues. If it cannot tell what happened, it keeps both files and says so.
+
+**Nothing repeats itself.** After an error the person decides whether to continue or to stop. Stopping keeps every original that is still there, and what was finished can be undone.
+
+## How the engine works
+
+| Part | What it does |
+| --- | --- |
+| Plan | Never changes after the start, except for a new name or answer that the journal records first |
+| Journal | One file for each operation, only ever added to. Each line has a checksum. What must be known later is saved to disk before the next step. Finished steps are saved in groups, because the real files prove them |
+| Temporary copy | A hidden file in the target folder, named after the operation. It is removed if the operation stops |
+| Name | Java cannot rename without replacing. So the engine first takes the free name with a tiny file of its own, and replaces only that file |
+| Trash | A hidden folder, `.goreecloud-trash`, on the same storage. Each item keeps a note with its old place and date, so it can be restored without the journal |
+| Undo | An operation like any other. It is written down, can be interrupted, and never replaces anything |
+| Links | Stay where they are. They are never followed |
+
+Only one engine uses a journal at a time, and it runs one operation after the other.
 
 **A server that cannot return a checksum** is read back once and compared. This costs time, so the app shows it.
 
@@ -37,7 +54,7 @@
 | --- | --- |
 | Place | Name, kind, address, and a reference to a protected password |
 | Operation | Kind, time, state, and whether it can be undone |
-| Operation item | Source, destination, size, checksum and step reached |
+| Operation item | Source, destination, size, date, checksum and step reached |
 | Trash item | Original folder, storage and expiry date |
 | Pin and saved search | Order, name and query |
 | Search entry | Name, type, size, date and extracted text. Can be rebuilt |
@@ -60,10 +77,11 @@ The engine starts in Kotlin. Codi, GoreeCloud's own language, is not a Candidate
 | Cold start | Under 1.5 seconds on a mid-range phone | Not measured |
 | Folder with 100,000 items | Scrolls smoothly, first items in under 1 second | Not measured |
 | SMB transfer | At least 80% of a plain SMB test on the same phone and network | Not measured |
+| Safe Move of many small files between two places | Still to be set on a real phone | About 8 ms each on a busy laptop. Not measured on a phone |
 
 | Document control | Value |
 | --- | --- |
-| Status | Planning |
-| Internal document revision | rev.1 |
+| Status | In development |
+| Internal document revision | rev.2 |
 | External document version | 1.0.0 |
-| Last edited | 2026-12-25T15:52:41+00:00 |
+| Last edited | 2026-12-26T05:31:48+00:00 |
