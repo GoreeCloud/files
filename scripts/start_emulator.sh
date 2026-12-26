@@ -8,11 +8,17 @@ image="${1:?say which system image}"
 tools="$ANDROID_HOME/cmdline-tools/latest/bin"
 export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
 
+# The two tools look for the emulator in different folders unless they are told.
+export ANDROID_AVD_HOME="$HOME/.android/avd"
+mkdir -p "$ANDROID_AVD_HOME"
+
 sudo chmod 666 /dev/kvm
 (yes || true) | "$tools/sdkmanager" --install platform-tools emulator "$image" > /dev/null
 echo no | "$tools/avdmanager" create avd --name files-test --package "$image" --sdcard 512M --force
 nohup emulator -avd files-test -port 5580 -no-window -no-audio -no-boot-anim -no-snapshot \
   -no-metrics -gpu swiftshader_indirect -memory 3072 -cores 2 > "${RUNNER_TEMP:-/tmp}/emulator.log" 2>&1 &
+sleep 10
+kill -0 $! || { cat "${RUNNER_TEMP:-/tmp}/emulator.log" >&2; exit 1; }
 
 if ! timeout 600 bash -c '
   adb -s emulator-5580 wait-for-device
