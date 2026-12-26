@@ -36,12 +36,12 @@ run() { # name, the phone's folder, the card's folder, coarse dates, test classe
   echo "== $1"
   local classes=() c
   for c in $5; do classes+=("com.goreecloud.files.engine.$c"); done
-  phone "cd $work && CLASSPATH=$work/tests.zip app_process -Djava.io.tmpdir=$work/tmp -Dfiles.test.journal=$work/journal \
+  phone "mkdir -p $work/cwd && cd $work/cwd && CLASSPATH=$work/tests.zip app_process -Djava.io.tmpdir=$work/tmp -Dfiles.test.journal=$work/journal \
     -Dfiles.test.outside=$work/tmp -Dfiles.test.phone=$2 -Dfiles.test.card=$3 -Dfiles.test.coarse=$4 \
     /system/bin org.junit.runner.JUnitCore ${classes[*]}" | tee "$out/result.txt" || true
   grep -q '^OK (' "$out/result.txt" || failed=1
 }
-run "app storage" "$work/tmp" "$work/tmp" false "EngineTest InterruptionTest LocalStorageTest"
+run "app storage" "$work/tmp" "$work/tmp" false "EngineTest LocalStorageTest"
 run "shared storage" "$shared" "$shared" false LocalStorageTest
 run "from shared storage to app storage" "$shared" "$work/tmp" false LocalStorageTest
 if [[ -n "$card" ]]; then
@@ -53,4 +53,6 @@ else
   echo "There is no memory card, so that part was NOT tested." >&2
   failed=1
 fi
+# Takes about a quarter of an hour on an emulator, and does not depend on the kind of storage.
+if [[ "${EVERY_STEP:-}" == true ]]; then run "every single step" "$work/tmp" "$work/tmp" false InterruptionTest; fi
 exit "$failed"

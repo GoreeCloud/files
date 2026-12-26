@@ -44,7 +44,8 @@ class LocalStorageTest {
     private fun place(path: String) = Place(path.substringBefore('/'), StoragePath.of(path.substringAfter('/', "")))
     private val never = Decide { throw AssertionError("nothing to ask") }
 
-    @After fun clean() { (roots.values + home).forEach { root -> root.toFile().walkBottomUp().forEach { Files.deleteIfExists(it.toPath()) } } }
+    // A Path is itself a list of names, so it has to be wrapped here. Without that, folders of those names would be deleted.
+    @After fun clean() { (roots.values + listOf(home)).forEach { root -> root.toFile().walkBottomUp().forEach { Files.deleteIfExists(it.toPath()) } } }
 
     private fun tree(root: Path) = Files.walk(root).use { all ->
         all.filter { !root.relativize(it).toString().startsWith(".goreecloud-trash") }.map {

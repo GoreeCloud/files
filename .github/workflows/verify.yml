@@ -54,4 +54,6 @@ jobs:
       - name: Start an emulator with a memory card
         run: bash scripts/start_emulator.sh "$IMAGE"
       - name: Run the engine's tests on Android
+        env:
+          EVERY_STEP: ${{ github.event_name == 'push' }}
         run: bash scripts/test_on_android.sh emulator-5580
