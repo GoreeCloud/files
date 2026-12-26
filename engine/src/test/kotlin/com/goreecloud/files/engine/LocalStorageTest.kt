@@ -124,6 +124,20 @@ class LocalStorageTest {
         assertEquals(listOf("secret.txt"), Files.list(outside).use { all -> all.map { it.fileName.toString() }.collect(Collectors.toList()) })
     }
 
+    @Test fun linksDeepInsideNeverLeadOutsideEither() {
+        needLinks()
+        val deep = (0 until 20).joinToString("/") { "d" }
+        write("outside/$deep/secret.txt", "secret"); write("phone/$deep/a.txt", "1")
+        Files.createSymbolicLink(at("phone/$deep/link"), at("outside/$deep"))
+        Files.createSymbolicLink(at("phone/start"), at("outside/d"))
+        for (way in listOf("$deep/link/secret.txt", "start/" + deep.substringAfter('/') + "/secret.txt")) for (act in listOf<() -> Unit>(
+            { phone.read(StoragePath.of(way)).close() }, { phone.stat(StoragePath.of(way)) }, { phone.delete(StoragePath.of(way)) },
+        )) try { act(); fail(way) } catch (_: StorageProblem) { }
+        assertEquals("secret", String(Files.readAllBytes(at("outside/$deep/secret.txt"))))
+        assertEquals(null, phone.stat(StoragePath.of("$deep/a.txt/no/no")))
+        assertEquals(null, phone.stat(StoragePath.of("$deep/none/no")))
+    }
+
     @Test fun trashThatIsALinkIsRefused() {
         needLinks()
         write("phone/a.txt", "1"); Files.createSymbolicLink(at("phone/.goreecloud-trash"), outside)
@@ -205,7 +219,9 @@ class LocalStorageTest {
     @Test fun deepFoldersWork() {
         val deep = (0 until 400).joinToString("/") { "d" }
         write("phone/$deep/a.txt", "1")
+        val start = System.nanoTime()
         val report = engine.move(listOf(place("phone/d")), place("card"), never)
+        println("400 folders inside each other: %.1f s".format((System.nanoTime() - start) / 1e9))
         assertEquals(Outcome.DONE, report.outcome)
         assertEquals("1", String(Files.readAllBytes(at("card/$deep/a.txt"))))
         engine.trash.deleteForGood(card, engine.delete(listOf(place("card/d"))).items[0].to!!.path.parent.name)

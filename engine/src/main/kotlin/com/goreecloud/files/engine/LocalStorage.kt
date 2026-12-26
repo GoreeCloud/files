@@ -134,6 +134,13 @@ class LocalStorage(override val id: String, root: Path) : Storage {
     /** Null if a folder on the way is missing. Refuses if one of them is a link. */
     private fun at(path: StoragePath): Path? {
         if (attributes(root)?.isDirectory != true) throw StorageGone()
+        if (path.parts.size > DEEP) {
+            // Checking each folder on the way takes minutes in very deep folders on Android 11. Asking the system
+            // where the way really leads takes one step. Only the exact same way counts, anything else is checked below.
+            val parent = root.resolve(path.parts.dropLast(1).joinToString("/"))
+            val real = try { parent.toRealPath() } catch (_: IOException) { null }
+            if (real == parent && attributes(parent)?.isDirectory == true) return parent.resolve(path.name)
+        }
         var now = root
         path.parts.forEachIndexed { i, name ->
             now = now.resolve(name)
@@ -144,6 +151,8 @@ class LocalStorage(override val id: String, root: Path) : Storage {
         }
         return now
     }
+
+    private companion object { const val DEEP = 8 }
 
     private fun needed(path: StoragePath) = at(path) ?: throw NotThere()
 
