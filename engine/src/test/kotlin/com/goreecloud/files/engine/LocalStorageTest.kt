@@ -66,6 +66,10 @@ class LocalStorageTest {
         assertEquals(before, tree(at("phone")) + tree(at("card")))
     }
 
+    @Test fun freeSpaceIsKnown() {
+        for (storage in listOf(phone, card)) assertTrue(storage.freeSpace()!! > 0)
+    }
+
     @Test fun neverReplaces() {
         write("phone/a", "1"); write("phone/b", "2"); write("phone/f/x", "3"); write("phone/g/y", "4")
         for ((from, to) in listOf("a" to "b", "a" to "f", "f" to "a", "f" to "g")) try {

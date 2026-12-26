@@ -121,7 +121,8 @@ class LocalStorage(override val id: String, root: Path) : Storage {
         FileChannel.open(needed(path), READ).use { it.force(true) }
     }
 
-    override fun freeSpace(): Long? = safely { Files.getFileStore(root).usableSpace }
+    /** Android forbids Files.getFileStore. This older call says 0 for everything when it cannot tell. */
+    override fun freeSpace(): Long? = root.toFile().let { if (it.totalSpace > 0) it.usableSpace else null }
 
     /** Null if a folder on the way is missing. Refuses if one of them is a link. */
     private fun at(path: StoragePath): Path? {
@@ -171,6 +172,8 @@ class LocalStorage(override val id: String, root: Path) : Storage {
         throw StorageProblem("the folder is not empty", full)
     } catch (other: AtomicMoveNotSupportedException) {
         throw StorageProblem("this storage cannot move in one step", other)
+    } catch (forbidden: SecurityException) {
+        throw StorageProblem("the system does not allow this", forbidden)
     } catch (other: IOException) {
         throw if (Files.isDirectory(root, NOFOLLOW_LINKS)) StorageProblem("the storage reported an error", other) else StorageGone(other)
     }
