@@ -217,11 +217,12 @@ class LocalStorageTest {
     }
 
     @Test fun deepFoldersWork() {
-        val deep = (0 until 400).joinToString("/") { "d" }
+        val levels = System.getProperty("files.test.levels", "400").toInt()
+        val deep = (0 until levels).joinToString("/") { "d" }
         write("phone/$deep/a.txt", "1")
         val start = System.nanoTime()
         val report = engine.move(listOf(place("phone/d")), place("card"), never)
-        println("400 folders inside each other: %.1f s".format((System.nanoTime() - start) / 1e9))
+        println("$levels folders inside each other: %.1f s".format((System.nanoTime() - start) / 1e9))
         assertEquals(Outcome.DONE, report.outcome)
         assertEquals("1", String(Files.readAllBytes(at("card/$deep/a.txt"))))
         engine.trash.deleteForGood(card, engine.delete(listOf(place("card/d"))).items[0].to!!.path.parent.name)

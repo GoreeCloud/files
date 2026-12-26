@@ -1,6 +1,6 @@
 # Security and privacy
 
-> The rules for originals and names are implemented in the engine and tested on computers. The rest is planned.
+> The rules for originals and names are implemented in the engine and tested on computers and in Android emulators. The rest is planned.
 
 ## Rules
 1. **Originals are protected.** A file is removed only after its copy was checked, or after it is in Trash.
@@ -23,29 +23,32 @@
 
 ## Threats to the engine
 
-**Files engineering** owns every line. The names are tests in [`engine/src/test`](engine/src/test/kotlin/com/goreecloud/files/engine).
+**Files engineering** owns every line. “Tested” means on Linux computers and in emulators for Android 11 and 16, with app storage, shared storage and a FAT card. No real phone was used. The names are tests in [`engine/src/test`](engine/src/test/kotlin/com/goreecloud/files/engine).
 
 | Threat | Rule | Test | State |
 | --- | --- | --- | --- |
-| The app stops, the phone restarts or the battery dies in the middle | The whole plan is in the journal first. Originals go last | `nothingIsLostAtAnyStep`, `aKilledProcessLosesNothing` | Tested on a computer |
-| The storage reports an error at any step | One failure keeps every original. Nothing is repeated without being asked | `oneErrorAtAnyStepLosesNothingAndCanBeContinued` | Tested on a computer |
-| A card or drive is pulled out | The operation waits and continues when it is back | `aCardPulledOutAtAnyStepLosesNothing` | Tested on a computer |
-| A card or drive is damaged or lies about its size | Every copy is read back and compared before its original goes | `aDamagedCopyIsFoundAndTheOriginalStays` | Tested on a computer. See the limits |
-| A file is overwritten | Nothing is ever replaced. The old file goes to Trash first, and only if the person chose that | `neverReplaces`, `aNameTakenAtTheLastMomentIsAskedAbout`, `skipDuringAMoveChangesNeitherFile` | Tested on a computer |
-| Someone changes the original during the move | A changed original stays. A fresh file is read again before it goes | `anOriginalThatChangedAfterItsCopyStays`, `aFileThatNeverRestsIsLeftAlone` | Tested on a computer |
-| A name leads outside the chosen folder | Every part of a path is checked | `aNameCanNeverLeadOutside`, `dangerousNamesFromAServerStayThere` | Tested on a computer |
-| A link leads outside the chosen folder | Links are never followed, copied or emptied | `linksNeverLeadOutside`, `trashThatIsALinkIsRefused`, `linksStayWhereTheyAre` | Tested on a computer. See the limits |
-| A server invents folders without end | More than a million items or 1,000 levels are refused before the start | `foldersWithoutEndAreRefused` | Tested on a computer |
-| The journal is damaged | An unfinished last line is dropped. Any other damage stops the operation, and no file is touched | `aDamagedJournalIsNeverActedOn`, `aTornJournalEndIsRepaired` | Tested on a computer |
-| Undo overwrites something newer | Undo never replaces. What is in the way is named | `undoSaysWhatIsInTheWayAndNeverReplacesIt` | Tested on a computer |
-| Trash is emptied too early | Items without a date, or with a date in the future, are never deleted on their own | `onlyOldThingsLeaveTrashForGood` | Tested on a computer |
-| Private names reach a log | Error messages contain no name or path | `anErrorNeverContainsAName` | Tested on a computer |
+| The app stops, the phone restarts or the battery dies in the middle | The whole plan is in the journal first. Originals go last | `nothingIsLostAtAnyStep`, `aKilledProcessLosesNothing` | Tested |
+| The storage reports an error at any step | One failure keeps every original. Nothing is repeated without being asked | `oneErrorAtAnyStepLosesNothingAndCanBeContinued` | Tested |
+| A card or drive is pulled out | The operation waits and continues when it is back | `aCardPulledOutAtAnyStepLosesNothing` | Tested |
+| A card or drive is damaged or lies about its size | Every copy is read back and compared before its original goes | `aDamagedCopyIsFoundAndTheOriginalStays` | Tested. See the limits |
+| A file is overwritten | Nothing is ever replaced. The old file goes to Trash first, and only if the person chose that | `neverReplaces`, `aNameTakenAtTheLastMomentIsAskedAbout`, `skipDuringAMoveChangesNeitherFile` | Tested |
+| Someone changes the original during the move | A changed original stays. A fresh file is read again before it goes | `anOriginalThatChangedAfterItsCopyStays`, `aFileThatNeverRestsIsLeftAlone` | Tested |
+| A name leads outside the chosen folder | Every part of a path is checked | `aNameCanNeverLeadOutside`, `dangerousNamesFromAServerStayThere` | Tested |
+| A link leads outside the chosen folder | Links are never followed, copied or emptied | `linksNeverLeadOutside`, `trashThatIsALinkIsRefused`, `linksStayWhereTheyAre` | Tested. See the limits |
+| A server invents folders without end | More than a million items or 1,000 levels are refused before the start | `foldersWithoutEndAreRefused` | Tested |
+| The journal is damaged | An unfinished last line is dropped. Any other damage stops the operation, and no file is touched | `aDamagedJournalIsNeverActedOn`, `aTornJournalEndIsRepaired` | Tested |
+| Undo overwrites something newer | Undo never replaces. What is in the way is named | `undoSaysWhatIsInTheWayAndNeverReplacesIt` | Tested |
+| Trash is emptied too early | Items without a date, or with a date in the future, are never deleted on their own | `onlyOldThingsLeaveTrashForGood` | Tested |
+| Private names reach a log | Error messages contain no name or path | `anErrorNeverContainsAName` | Tested |
 
 ## Known limits of the engine
 - **Reading back** can be answered from the phone's memory instead of the card. A fake card may then pass. Files must be able to read a card again after it was reconnected. Open, before the first usable app.
 - **A link swap:** another app with the same rights could replace a folder with a link between the check and the use. Open, before the first usable app.
-- **Memory cards formatted as FAT or exFAT** cannot promise that a rename survives a power loss. The test storage imitates this, a real card has not been tested.
-- **Android itself is untested.** All tests ran on Linux computers.
+- **Memory cards formatted as FAT or exFAT** cannot promise that a rename survives a power loss. The test storage imitates this. The tests pass on the emulated card of an emulator, but a real card has not been tested.
+- **No real phone was tested.** Android ran in emulators only.
+- **File dates** are exact to one second on Android and to two seconds on a FAT card.
+- **An empty file of another app** can disappear in one rare case: it appears under exactly the name that a move is about to take, and Files is stopped at that moment. A file with contents is never touched.
+- **Very deep folders** are slow in the shared storage of Android 11: 400 levels took three minutes. Android 16 needed two seconds.
 - **The journal contains file names.** It stays in the app's private storage and is never sent or backed up.
 
 ## Threats that belong to later parts
@@ -65,6 +68,6 @@ Use [private vulnerability reporting](https://github.com/GoreeCloud/files/securi
 | Document control | Value |
 | --- | --- |
 | Status | In development |
-| Internal document revision | rev.2 |
+| Internal document revision | rev.3 |
 | External document version | 1.0.0 |
-| Last edited | 2026-12-26T05:31:48+00:00 |
+| Last edited | 2026-12-26T10:53:30+00:00 |

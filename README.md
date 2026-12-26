@@ -6,7 +6,7 @@ A native Android file manager that never loses a file. It copies, checks every c
 
 It is free and open source, and it works without an account or the internet. There are no ads, trackers or paid features, and AI is optional and off.
 
-> **Early development.** The safety engine exists and is tested on computers. There is no app to install yet, and nothing has run on a phone.
+> **Early development.** The safety engine exists and is tested on computers and in Android emulators. There is no app to install yet, and nothing has run on a real phone.
 
 ## What will set it apart
 
@@ -48,6 +48,8 @@ python3 scripts/check_docs.py
 
 The tests stop the engine at every single step, pull out the storage, damage copies and end the process by force. They use made-up files in a temporary folder and take about three minutes.
 
+The same tests run on Android itself with `scripts/test_on_android.sh emulator-5554`. The script installs nothing and refuses a real phone unless it is told that the owner agreed.
+
 ## License
 
 [Apache-2.0](LICENSE). No outside source was copied. The engine uses the Kotlin standard library (Apache-2.0). JUnit 4 (EPL-1.0) is used for tests only and is not part of the app. The name and icon are not covered by the code license. An earlier Linux app of the same name was GPL-3.0-or-later. None of its code is here.
@@ -55,6 +57,6 @@ The tests stop the engine at every single step, pull out the storage, damage cop
 | Document control | Value |
 | --- | --- |
 | Status | In development |
-| Internal document revision | rev.2 |
+| Internal document revision | rev.3 |
 | External document version | 1.0.0 |
-| Last edited | 2026-12-26T05:31:48+00:00 |
+| Last edited | 2026-12-26T10:53:30+00:00 |

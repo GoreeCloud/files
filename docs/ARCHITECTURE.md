@@ -1,6 +1,6 @@
 # Architecture
 
-> The `engine` module exists and is tested on computers. Everything else is planned.
+> The `engine` module exists and is tested on computers and in Android emulators. Everything else is planned.
 
 ## Modules
 
@@ -31,7 +31,7 @@
 | Plan | Never changes after the start, except for a new name or answer that the journal records first |
 | Journal | One file for each operation, only ever added to. Each line has a checksum. What must be known later is saved to disk before the next step. Finished steps are saved in groups, because the real files prove them |
 | Temporary copy | A hidden file in the target folder, named after the operation. It is removed if the operation stops |
-| Name | Java cannot rename without replacing. So the engine first takes the free name with a tiny file of its own, and replaces only that file |
+| Name | Java cannot rename without replacing. So the engine first takes the free name with a tiny file of its own, and replaces only that file. If an interruption cuts that file off, the engine recognizes the rest by the journal and removes it |
 | Trash | A hidden folder, `.goreecloud-trash`, on the same storage. Each item keeps a note with its old place and date, so it can be restored without the journal |
 | Undo | An operation like any other. It is written down, can be interrupted, and never replaces anything |
 | Links | Stay where they are. They are never followed |
@@ -77,11 +77,11 @@ The engine starts in Kotlin. Codi, GoreeCloud's own language, is not a Candidate
 | Cold start | Under 1.5 seconds on a mid-range phone | Not measured |
 | Folder with 100,000 items | Scrolls smoothly, first items in under 1 second | Not measured |
 | SMB transfer | At least 80% of a plain SMB test on the same phone and network | Not measured |
-| Safe Move of many small files between two places | Still to be set on a real phone | About 8 ms each on a busy laptop. Not measured on a phone |
+| Safe Move of many small files between two places | Still to be set on a real phone | About 1 ms each inside the app's storage, 12 ms in shared storage and on a card, in an Android 16 emulator. Not measured on a phone |
 
 | Document control | Value |
 | --- | --- |
 | Status | In development |
-| Internal document revision | rev.2 |
+| Internal document revision | rev.3 |
 | External document version | 1.0.0 |
-| Last edited | 2026-12-26T05:31:48+00:00 |
+| Last edited | 2026-12-26T10:53:30+00:00 |
