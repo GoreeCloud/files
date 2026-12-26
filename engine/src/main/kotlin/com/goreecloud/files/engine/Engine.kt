@@ -55,8 +55,9 @@ class Engine(
             if (item.state != State.PUBLISHED && item.state != State.DONE) {
                 val to = storages[item.to.storage] ?: return@forEachIndexed
                 attempt { settleRename(operation, i, item) || settleTrash(operation, i, item) || settleCopy(operation, i, item) }
+                if (item.state == State.PUBLISHED || item.state == State.DONE) return@forEachIndexed
+                attempt { clearHeld(operation, i, item, to) }
                 attempt { dropPart(to, item, operation.id, i) }
-                attempt { to.clearHeldName(item.to.path, token(operation.id, i)) }
             }
         }
         finish(operation, Outcome.STOPPED)
@@ -238,7 +239,7 @@ class Engine(
             val to = storage(item.to.storage)
             val part = part(item, operation.id, i)
             if (again) {
-                to.clearHeldName(item.to.path, token(operation.id, i))
+                clearHeld(operation, i, item, to)
                 if (settleCopy(operation, i, item) { checkPause() }) return
                 if (to.stat(part) == null) item.state = State.WAITING
                 if (item.state != State.COPIED) dropPart(to, item, operation.id, i)
@@ -319,11 +320,14 @@ class Engine(
                     return move()
                 } catch (_: NameTaken) {
                     val existing = to.stat(item.to.path) ?: return@repeat
+                    write("taken", i)
+                    item.taken = true
                     when (decide.choose(Conflict(item.to, existing, item.from, Entry(item.from.path.name, item.kind, item.size, item.modified), true))) {
                         Choice.SKIP -> throw Skipped(if (decide === NEVER_REPLACE) Note.NAME_TAKEN else Note.SKIPPED_BY_CHOICE)
                         Choice.KEEP_BOTH -> {
                             item.to = Place(to.id, freeName(to, item.to.path) { false })
                             write("name", i, item.to.path.toString())
+                            item.taken = false
                         }
                         Choice.REPLACE -> { item.replace = true; write("replace", i) }
                     }
@@ -336,6 +340,7 @@ class Engine(
             if (to.id == item.from.storage && to.isSame(item.to.path, item.from.path)) throw Failed(Note.SAME_ITEM)
             // An interrupted try left its place in Trash empty. It is used again.
             val last = item.trashed.size - 1
+            if (last >= 0) oldKey(operation.id, i, last).let { to.clearHeldName(trash.content(it), it, interrupted = true) }
             val again = last >= 0 && item.trashed[last].path == item.to.path && to.stat(trash.content(oldKey(operation.id, i, last))) == null
             val key = oldKey(operation.id, i, if (again) last else last + 1)
             if (!again) {
@@ -346,6 +351,7 @@ class Engine(
             trash.put(to, item.to.path, key)
             item.replace = false
             write("oldgone", i)
+            item.taken = false
         }
 
         private fun toTrash(i: Int, item: Item) {
@@ -353,7 +359,7 @@ class Engine(
             val key = item.to.path.parent.name
             if (settleTrash(operation, i, item)) return
             if (storage.stat(item.from.path) == null) throw NotThere()
-            storage.clearHeldName(item.to.path, key)
+            storage.clearHeldName(item.to.path, key, interrupted = true)
             trash.put(storage, item.from.path, key)
             step(i, item, State.DONE)
         }
@@ -468,11 +474,22 @@ class Engine(
         }
     }
 
+    /**
+     * Removes the small file that only held the final name. After an interruption it can be cut off or empty.
+     * That is accepted as ours only if the move did not happen yet and the name was free before.
+     */
+    private fun clearHeld(operation: Operation, i: Int, item: Item, to: Storage) {
+        if (item.action == Action.TRASH) return to.clearHeldName(item.to.path, item.to.path.parent.name, to.stat(item.from.path) != null)
+        val waiting = if (item.action == Action.RENAME) item.from.path else part(item, operation.id, i)
+        val free = !item.taken && !item.replace && (item.action == Action.RENAME || item.state == State.COPIED)
+        to.clearHeldName(item.to.path, token(operation.id, i), interrupted = free && to.stat(waiting) != null)
+    }
+
     /** True if a rename had already happened when the operation was interrupted. */
     private fun settleRename(operation: Operation, i: Int, item: Item): Boolean {
         if (item.action != Action.RENAME) return false
         val storage = storages[item.from.storage] ?: return false
-        storage.clearHeldName(item.to.path, token(operation.id, i))
+        clearHeld(operation, i, item, storage)
         if (storage.stat(item.from.path) != null) return false
         val there = storage.stat(item.to.path) ?: throw NotThere()
         if (there.kind != item.kind || (item.kind == Kind.FILE && (there.size != item.size || there.modified != item.modified))) throw Failed(Note.UNCERTAIN)
@@ -579,10 +596,11 @@ class Engine(
                     item.reason = line[3].ifEmpty { null }?.let(Note::valueOf)
                     if (line[4].isNotEmpty()) item.sum = line[4]
                 }
-                "name" -> item.to = Place(item.to.storage, StoragePath.of(line[2]))
+                "name" -> { item.to = Place(item.to.storage, StoragePath.of(line[2])); item.taken = false }
+                "taken" -> item.taken = true
                 "replace" -> item.replace = true
                 "old" -> item.trashed += Place(item.to.storage, StoragePath.of(line[2]))
-                "oldgone" -> item.replace = false
+                "oldgone" -> { item.replace = false; item.taken = false }
                 "made" -> item.made = true
                 "seen" -> item.seen(line[2].toLong(), line[3].toLong(), line[4].toLong())
                 else -> error("unknown line")

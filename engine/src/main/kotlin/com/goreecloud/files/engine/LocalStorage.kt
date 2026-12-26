@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.goreecloud.files.engine
 
+import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.nio.ByteBuffer
@@ -48,7 +49,7 @@ class LocalStorage(override val id: String, root: Path) : Storage {
     }
 
     override fun read(path: StoragePath): InputStream = safely {
-        Channels.newInputStream(FileChannel.open(needed(path), READ, NOFOLLOW_LINKS))
+        ReadOnly(Channels.newInputStream(FileChannel.open(needed(path), READ, NOFOLLOW_LINKS)))
     }
 
     override fun create(path: StoragePath): NewFile = safely {
@@ -82,7 +83,13 @@ class LocalStorage(override val id: String, root: Path) : Storage {
             Files.move(source, target, ATOMIC_MOVE)
             return@safely
         }
-        FileChannel.open(target, CREATE_NEW, WRITE).use { it.write(ByteBuffer.wrap(held(token))) }
+        val hold = FileChannel.open(target, CREATE_NEW, WRITE)
+        try {
+            hold.use { it.write(ByteBuffer.wrap(held(token))) }
+        } catch (problem: IOException) {
+            Files.deleteIfExists(target) // Created here a moment ago, for example when the storage was just full.
+            throw problem
+        }
         try {
             Files.move(source, target, ATOMIC_MOVE)
         } catch (problem: IOException) {
@@ -92,13 +99,13 @@ class LocalStorage(override val id: String, root: Path) : Storage {
         Unit
     }
 
-    override fun clearHeldName(to: StoragePath, token: String) = safely {
+    override fun clearHeldName(to: StoragePath, token: String, interrupted: Boolean) = safely {
         val target = at(to) ?: return@safely
         val found = attributes(target) ?: return@safely
-        val mark = held(token)
         // The size is checked first, so only a tiny file is ever read into memory.
-        val ours = found.isRegularFile && found.size() == mark.size.toLong() && Files.readAllBytes(target).contentEquals(mark)
-        if (ours) Files.delete(target)
+        if (!found.isRegularFile || found.size() > held(token).size) return@safely
+        val bytes = read(to).use { it.readBytes() }
+        if (isHeld(bytes, token, interrupted)) Files.delete(target)
     }
 
     override fun delete(path: StoragePath) = safely {
@@ -121,11 +128,19 @@ class LocalStorage(override val id: String, root: Path) : Storage {
         FileChannel.open(needed(path), READ).use { it.force(true) }
     }
 
-    override fun freeSpace(): Long? = safely { Files.getFileStore(root).usableSpace }
+    /** Android forbids Files.getFileStore. This older call says 0 for everything when it cannot tell. */
+    override fun freeSpace(): Long? = root.toFile().let { if (it.totalSpace > 0) it.usableSpace else null }
 
     /** Null if a folder on the way is missing. Refuses if one of them is a link. */
     private fun at(path: StoragePath): Path? {
         if (attributes(root)?.isDirectory != true) throw StorageGone()
+        if (path.parts.size > DEEP) {
+            // Checking each folder on the way takes minutes in very deep folders on Android 11. Asking the system
+            // where the way really leads takes one step. Only the exact same way counts, anything else is checked below.
+            val parent = root.resolve(path.parts.dropLast(1).joinToString("/"))
+            val real = try { parent.toRealPath() } catch (_: IOException) { null }
+            if (real == parent && attributes(parent)?.isDirectory == true) return parent.resolve(path.name)
+        }
         var now = root
         path.parts.forEachIndexed { i, name ->
             now = now.resolve(name)
@@ -136,6 +151,8 @@ class LocalStorage(override val id: String, root: Path) : Storage {
         }
         return now
     }
+
+    private companion object { const val DEEP = 8 }
 
     private fun needed(path: StoragePath) = at(path) ?: throw NotThere()
 
@@ -152,7 +169,14 @@ class LocalStorage(override val id: String, root: Path) : Storage {
         else -> Kind.OTHER
     }
 
-    private fun held(token: String) = "GoreeCloud Files holds this name: $token\n".toByteArray()
+    /**
+     * Android can report an error when a file is closed that an interrupted app had been writing, even if it was only read.
+     * What was read is compared by its checksum anyway, so that error says nothing new.
+     */
+    private class ReadOnly(from: InputStream) : FilterInputStream(from) {
+        override fun read(b: ByteArray, off: Int, len: Int): Int = `in`.read(b, off, len)
+        override fun close() { try { super.close() } catch (_: IOException) { } }
+    }
 
     /** Turns system errors into ours. The system's text can contain a path, so it stays in the cause. */
     private inline fun <T> safely(work: () -> T): T = try {
@@ -171,6 +195,8 @@ class LocalStorage(override val id: String, root: Path) : Storage {
         throw StorageProblem("the folder is not empty", full)
     } catch (other: AtomicMoveNotSupportedException) {
         throw StorageProblem("this storage cannot move in one step", other)
+    } catch (forbidden: SecurityException) {
+        throw StorageProblem("the system does not allow this", forbidden)
     } catch (other: IOException) {
         throw if (Files.isDirectory(root, NOFOLLOW_LINKS)) StorageProblem("the storage reported an error", other) else StorageGone(other)
     }

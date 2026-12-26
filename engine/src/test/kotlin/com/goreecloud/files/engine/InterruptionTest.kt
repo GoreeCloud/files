@@ -68,6 +68,7 @@ class InterruptionTest(private val together: Int) {
             finish(scene, decide)
             assertTrue("lost after continuing: $where", scene.contents().containsAll(contents))
             assertTrue("rest: $where", scene.phone.parts().isEmpty() && scene.card.parts().isEmpty())
+            assertTrue("a held name is left: $where", scene.contents().none { isHeld(it.toByteArray(), "", true) || it.startsWith("GoreeCloud Files holds") })
             val now = scene.seen()
             assertTrue("neither before nor after: $where\n$now\n$after", now == after || now == before)
         }

@@ -29,3 +29,31 @@ jobs:
         with:
           gradle-version: "9.4.1"
       - run: gradle --no-daemon :engine:test
+  android:
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest Android that Files supports, and a current one.
+        api: [30, 36]
+    name: android-${{ matrix.api }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      IMAGE: system-images;android-${{ matrix.api }};default;x86_64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
+        with:
+          gradle-version: "9.4.1"
+      - name: Start an emulator with a memory card
+        run: bash scripts/start_emulator.sh "$IMAGE"
+      - name: Run the engine's tests on Android
+        env:
+          EVERY_STEP: ${{ github.event_name == 'push' }}
+        run: bash scripts/test_on_android.sh emulator-5580

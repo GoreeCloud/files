@@ -85,6 +85,8 @@ internal class Item(
     var state = State.WAITING
     var sum: String? = null
     var made = false
+    /** Something of someone else has the name. The journal knows this before the person is asked. */
+    var taken = false
     var reason: Note? = note
     var trashed = ArrayList<Place>()
 
