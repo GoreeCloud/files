@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Runs the engine's tests on Android itself: test_on_android.sh emulator-5554
+# It uses made-up files in its own folders and removes them. It installs nothing.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+serial="${1:?say which emulator, such as emulator-5554}"
+if [[ "$serial" != emulator-* && "${2:-}" != "--real-phone" ]]; then
+  echo "$serial is not an emulator. Add --real-phone only if its owner agreed." >&2
+  exit 2
+fi
+: "${ANDROID_HOME:?}"
+export PATH="$ANDROID_HOME/platform-tools:$PATH"
+gradle="${GRADLE:-gradle}"
+"$gradle" --no-daemon -q :engine:filesForAndroid
+
+tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+platform="$(ls -d "$ANDROID_HOME"/platforms/android-*/android.jar | sort -V | tail -1)"
+out=engine/build/android-dex
+rm -rf "$out" && mkdir -p "$out"
+"$tools/d8" --min-api 30 --lib "$platform" --output "$out/tests.zip" engine/build/android/*.jar
+
+phone() { adb -s "$serial" shell "$@"; }
+work=/data/local/tmp/goreecloud-files-tests
+shared=/storage/emulated/0/GoreeCloudFilesTests
+card="$(phone sm list-volumes public | awk '$2 == "mounted" { print $3; exit }' | tr -d '\r')"
+clean() { phone rm -rf "$work" "$shared" ${card:+"/storage/$card/GoreeCloudFilesTests"} || true; }
+trap clean EXIT
+clean
+phone mkdir -p "$work/tmp" "$work/journal" "$shared"
+adb -s "$serial" push -q "$out/tests.zip" "$work/tests.zip"
+
+echo "Android $(phone getprop ro.build.version.release), API $(phone getprop ro.build.version.sdk)"
+failed=0
+run() { # name, the phone's folder, the card's folder, coarse dates, test classes
+  echo "== $1"
+  local classes=() c
+  for c in $5; do classes+=("com.goreecloud.files.engine.$c"); done
+  phone "cd $work && CLASSPATH=$work/tests.zip app_process -Djava.io.tmpdir=$work/tmp -Dfiles.test.journal=$work/journal \
+    -Dfiles.test.outside=$work/tmp -Dfiles.test.phone=$2 -Dfiles.test.card=$3 -Dfiles.test.coarse=$4 \
+    /system/bin org.junit.runner.JUnitCore ${classes[*]}" | tee "$out/result.txt" || true
+  grep -q '^OK (' "$out/result.txt" || failed=1
+}
+run "app storage" "$work/tmp" "$work/tmp" false "EngineTest InterruptionTest LocalStorageTest"
+run "shared storage" "$shared" "$shared" false LocalStorageTest
+run "from shared storage to app storage" "$shared" "$work/tmp" false LocalStorageTest
+if [[ -n "$card" ]]; then
+  phone mkdir -p "/storage/$card/GoreeCloudFilesTests"
+  echo "The card is $(phone mount | grep -m1 "media_rw/$card" | awk '{print $5}')"
+  run "from shared storage to a memory card" "$shared" "/storage/$card/GoreeCloudFilesTests" true LocalStorageTest
+  run "from a memory card to shared storage" "/storage/$card/GoreeCloudFilesTests" "$shared" true LocalStorageTest
+else
+  echo "There is no memory card, so that part was NOT tested." >&2
+  failed=1
+fi
+exit "$failed"

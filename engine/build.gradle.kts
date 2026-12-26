@@ -19,3 +19,13 @@ tasks.test {
     maxHeapSize = "1g"
     testLogging { events("passed", "failed"); showStandardStreams = true; exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
+
+/** Everything that `scripts/test_on_android.sh` needs, in one folder. */
+val testJar by tasks.registering(Jar::class) {
+    archiveClassifier = "tests"
+    from(sourceSets.test.get().output)
+}
+tasks.register<Sync>("filesForAndroid") {
+    from(tasks.jar, testJar, configurations.testRuntimeClasspath)
+    into(layout.buildDirectory.dir("android"))
+}

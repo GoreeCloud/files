@@ -6,32 +6,49 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
+import java.nio.file.Paths
 import java.nio.file.attribute.FileTime
 import java.util.stream.Collectors
 import kotlin.random.Random
 
-/** The same rules on a real file system, and with a process that is really killed. */
+/**
+ * The same rules on a real file system, and with a process that is really killed.
+ *
+ * `scripts/test_on_android.sh` runs this on Android and says where the phone's folder and the card are.
+ */
 class LocalStorageTest {
-    private val temp = Files.createTempDirectory("files-engine")
-    private val outside = Files.createDirectory(temp.resolve("outside"))
-    private val phone = LocalStorage("phone", Files.createDirectory(temp.resolve("phone")))
-    private val card = LocalStorage("card", Files.createDirectory(temp.resolve("card")))
-    private val journal = FolderJournalStore(temp.resolve("journal"))
+    private val home = Files.createTempDirectory("files-engine")
+    private val roots = listOf("phone", "card", "outside", "journal").associateWith { name ->
+        val given = System.getProperty("files.test.$name")
+        if (given == null) home.resolve(name) else Files.createDirectories(Paths.get(given)).resolve("$name-${System.nanoTime()}")
+    }
+    private val outside = Files.createDirectory(at("outside"))
+    private val phone = LocalStorage("phone", Files.createDirectory(at("phone")))
+    private val card = LocalStorage("card", Files.createDirectory(at("card")))
+    private val journal = FolderJournalStore(at("journal"))
     private val engine = Engine(listOf(phone, card), journal)
-    private fun at(path: String): Path = temp.resolve(path)
+    private fun at(path: String): Path = roots.getValue(path.substringBefore('/')).let { if ('/' in path) it.resolve(path.substringAfter('/')) else it }
+
+    /** Memory cards know only even seconds. */
+    private val exactness = if (System.getProperty("files.test.coarse") == "true") 2_000L else 1L
+    private fun time(path: Path) = Files.getLastModifiedTime(path).toMillis() / exactness
+    private fun needLinks() = assumeTrue("this storage knows no links", try {
+        Files.createSymbolicLink(at("phone/try"), outside); Files.delete(at("phone/try")); true
+    } catch (_: java.io.IOException) { false } catch (_: UnsupportedOperationException) { false })
     private fun write(path: String, text: String) { Files.createDirectories(at(path).parent); Files.write(at(path), text.toByteArray()) }
     private fun place(path: String) = Place(path.substringBefore('/'), StoragePath.of(path.substringAfter('/', "")))
     private val never = Decide { throw AssertionError("nothing to ask") }
 
-    @After fun clean() { temp.toFile().walkBottomUp().forEach { Files.deleteIfExists(it.toPath()) } }
+    @After fun clean() { (roots.values + home).forEach { root -> root.toFile().walkBottomUp().forEach { Files.deleteIfExists(it.toPath()) } } }
 
     private fun tree(root: Path) = Files.walk(root).use { all ->
         all.filter { !root.relativize(it).toString().startsWith(".goreecloud-trash") }.map {
-            root.relativize(it).toString() + if (Files.isRegularFile(it, NOFOLLOW_LINKS)) " ${String(Files.readAllBytes(it)).hashCode()} ${Files.getLastModifiedTime(it).toMillis()}" else ""
+            root.relativize(it).toString() + if (Files.isRegularFile(it, NOFOLLOW_LINKS)) " ${String(Files.readAllBytes(it)).hashCode()} ${time(it)}" else ""
         }.sorted().collect(Collectors.toList())
     }
 
@@ -43,7 +60,7 @@ class LocalStorageTest {
         assertEquals(Outcome.DONE, report.outcome)
         assertFalse(Files.exists(at("phone/d")))
         assertEquals("one", String(Files.readAllBytes(at("card/d/a.txt"))))
-        assertEquals(1_600_000_000_123, Files.getLastModifiedTime(at("card/d/a.txt")).toMillis())
+        assertEquals(1_600_000_000_123 / exactness, time(at("card/d/a.txt")))
         assertEquals(Outcome.DONE, engine.undo(report.id).outcome)
         assertEquals(before, tree(at("phone")) + tree(at("card")))
     }
@@ -69,6 +86,7 @@ class LocalStorageTest {
     }
 
     @Test fun linksNeverLeadOutside() {
+        needLinks()
         write("outside/secret.txt", "secret"); write("phone/a.txt", "1")
         Files.createSymbolicLink(at("phone/link"), outside)
         Files.createSymbolicLink(at("phone/file-link"), at("outside/secret.txt"))
@@ -86,6 +104,7 @@ class LocalStorageTest {
     }
 
     @Test fun trashThatIsALinkIsRefused() {
+        needLinks()
         write("phone/a.txt", "1"); Files.createSymbolicLink(at("phone/.goreecloud-trash"), outside)
         assertEquals(Outcome.NEEDS_YOU, engine.delete(listOf(place("phone/a.txt"))).outcome)
         assertEquals("1", String(Files.readAllBytes(at("phone/a.txt"))))
@@ -118,8 +137,9 @@ class LocalStorageTest {
         texts.forEach { (name, text) -> write("phone/in/$name", text) }
         var kills = 0
         repeat(12) {
-            val process = ProcessBuilder(at(System.getProperty("java.home")).resolve("bin/java").toString(), "-Xshare:auto", "-cp", System.getProperty("java.class.path"),
-                "com.goreecloud.files.engine.KilledKt", temp.toString()).redirectErrorStream(true).start()
+            val start = if (System.getProperty("java.vm.name") == "Dalvik") listOf("app_process", "/system/bin")
+                else listOf(Paths.get(System.getProperty("java.home"), "bin", "java").toString(), "-Xshare:auto", "-cp", System.getProperty("java.class.path"))
+            val process = ProcessBuilder(start + "com.goreecloud.files.engine.KilledKt" + listOf("phone", "card", "journal").map { at(it).toString() }).redirectErrorStream(true).start()
             val ready = process.inputStream.bufferedReader()
             assertEquals("ready", generateSequence { ready.readLine() }.first { it == "ready" })
             Thread.sleep(random.nextLong(5, 120))
@@ -144,6 +164,15 @@ class LocalStorageTest {
             assertEquals(n, at("card").toFile().list()!!.size)
             at("card").toFile().listFiles()!!.forEach { it.deleteRecursively() }
         }
+    }
+
+    /** The phone's shared storage and memory cards see one name where Linux sees two. */
+    @Test fun upperAndLowerCaseAreNeverMixedUp() {
+        write("phone/Plan.txt", "phone"); write("card/plan.TXT", "card")
+        engine.move(listOf(place("phone/Plan.txt")), place("card"), { Choice.KEEP_BOTH })
+        val texts = at("card").toFile().listFiles()!!.filter { it.isFile }.map { it.readText() }
+        assertEquals(setOf("phone", "card"), texts.toSet())
+        assertEquals(2, texts.size)
     }
 
     @Test fun deepFoldersWork() {

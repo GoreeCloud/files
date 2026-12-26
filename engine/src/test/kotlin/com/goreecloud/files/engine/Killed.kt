@@ -5,8 +5,8 @@ import java.nio.file.Paths
 
 /** Moves a folder back and forth until it is killed. Started by [LocalStorageTest]. */
 fun main(args: Array<String>) {
-    val temp = Paths.get(args[0])
-    val engine = Engine(listOf(LocalStorage("phone", temp.resolve("phone")), LocalStorage("card", temp.resolve("card"))), FolderJournalStore(temp.resolve("journal")))
+    val (phone, card, journal) = args.map { Paths.get(it) }
+    val engine = Engine(listOf(LocalStorage("phone", phone), LocalStorage("card", card)), FolderJournalStore(journal))
     println("ready")
     val keep = Decide { Choice.KEEP_BOTH }
     engine.history().filter { it.outcome == Outcome.UNFINISHED }.forEach { engine.resume(it.id, keep) }
